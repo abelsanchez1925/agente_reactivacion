@@ -1,0 +1,48 @@
+# Copie este archivo como config.toml y ajústelo. config.toml no se sube al repositorio.
+# Los secretos van en variables de entorno:
+#   AGENTE_SMTP_CLAVE       clave de aplicación del correo que envía
+#   AGENTE_WHATSAPP_TOKEN   token de acceso de la API de WhatsApp (Meta)
+
+[general]
+# "prueba": todo mensaje se desvía a [prueba]. "produccion": envía a clientes reales.
+modo = "prueba"
+archivo_clientes = "datos/clientes_ficticios.csv"
+carpeta_salida = "salida"
+base_registro = "salida/registro.sqlite"
+# Producción queda bloqueada hasta poner aquí "firmada" (acuerdo de datos, base legal
+# documentada y revisión legal LOPDP).
+autorizacion_lopdp = ""
+
+[reglas]
+dias_dormido = 90          # sin compra en N días = dormido
+dias_mora_maxima = 60      # no se escribe a quien debe más de N días
+porcentaje_control = 20    # % de dormidos elegibles que no recibe nada (grupo de control)
+max_mensajes_mes = 2       # tope por cliente, sumando canales
+segmentos_asesor = ["A", "B"]   # estos los llama el asesor; el resto recibe mensaje automático
+# Si no tienen asesor, solo estos segmentos reciben mensaje automático; el resto va a revisión
+# para que la Gerencia asigne un asesor.
+segmentos_sin_asesor_automatico = ["B", "C"]
+dominios_personales = ["gmail.com", "hotmail.com", "outlook.com", "yahoo.com", "live.com", "icloud.com"]
+
+[remitente]
+nombre = "Equipo Comercial Diario EXTRA"
+correo = ""          # en producción: buzón corporativo de GRANASA
+correo_bajas = ""    # buzón que recibe las bajas
+empresa = "Diario EXTRA"
+
+[prueba]
+correo = ""      # su correo personal de pruebas
+whatsapp = ""    # su celular con código de país, p. ej. 593991234567
+
+[correo]
+envio = "archivo"   # "archivo" escribe .eml en salida/; "smtp" envía de verdad
+smtp_host = "smtp.gmail.com"
+smtp_puerto = 587
+smtp_usuario = ""
+
+[whatsapp]
+envio = "archivo"   # "archivo" escribe el JSON en salida/; "api" llama a la API de Meta
+version_api = "v23.0"   # verificar la versión vigente en developers.facebook.com
+phone_number_id = ""    # ID del número (de prueba o de GRANASA) en Meta
+plantilla = "hello_world"   # plantilla de ejemplo de Meta; luego "reactivacion_cliente_v1" ya aprobada
+idioma = "en_US"            # hello_world está en en_US; la plantilla propia en "es"

@@ -1,0 +1,16 @@
+Asunto: $contacto_nombre, tenemos novedades para $razon_social
+---
+Estimado/a $contacto_nombre:
+
+$presentacion Hace un tiempo que no trabajamos juntos y quería contarle lo que tenemos este mes para $razon_social:
+
+$oferta
+
+Si le interesa, responda este correo y le llamamos para revisar qué le conviene. Si prefiere que le escribamos por WhatsApp, responda con la palabra WHATSAPP y el número donde quiere recibir nuestras novedades.
+
+Saludos cordiales,
+$asesor
+$empresa
+
+---
+Por qué recibe este correo: usted es contacto de $razon_social, que ha contratado servicios de $empresa. Usamos su correo de trabajo, que consta en nuestros registros de facturación y cotización, solo para informarle sobre nuestros productos. Si no desea recibir más mensajes, responda con la palabra BAJA o escriba a $correo_bajas y no le volveremos a contactar por ningún canal.

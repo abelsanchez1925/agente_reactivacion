@@ -1,0 +1,9 @@
+config.toml
+salida/
+__pycache__/
+*.pyc
+.env
+# Nunca subir bases reales de clientes
+datos/*.csv
+!datos/clientes_ficticios.csv
+datos/*.xlsx
