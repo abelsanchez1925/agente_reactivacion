@@ -313,3 +313,111 @@ class TestAutonomo(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+from agente import conversacion  # noqa: E402
+from agente.clientes import leer as leer_clientes  # noqa: E402
+
+
+class TestConversacion(Base):
+    def cfg_conv(self, modo="sombra", auto=()):
+        return replace(self.cfg, conv_modo=modo, conv_motor="simulado", conv_categorias_auto=tuple(auto),
+                       conv_conocimiento=RAIZ / "agente" / "conocimiento" / "base_conocimiento.md")
+
+    def contacto(self):
+        return next(c for c in leer_clientes(self.cfg.archivo_clientes) if c.correo)
+
+    def test_limites_antes_de_la_ia(self):
+        for texto in ("¿Cuánto cuesta media página?", "Me pueden dar crédito a 60 días?",
+                      "Tengo un reclamo por la última factura", "¿Para cuándo me entregan?"):
+            r = conversacion.responder(self.cfg_conv(), texto, "X", "C", 0)
+            self.assertTrue(r["derivar"], texto)
+            self.assertEqual(r["motor"], "regla")
+
+    def test_limite_despues_de_la_ia(self):
+        self.assertTrue(conversacion.rompe_limite("Le damos un 15 % de descuento"))
+        self.assertTrue(conversacion.rompe_limite("Cuesta $120"))
+        self.assertTrue(conversacion.rompe_limite("Se lo entregamos en 3 días"))
+        self.assertFalse(conversacion.rompe_limite("Un asesor le contacta para cotizar."))
+
+    def test_anonimiza_antes_de_enviar(self):
+        t = conversacion.anonimizar("Escríbame a ana@empresa.ec o al 0991234567")
+        self.assertNotIn("ana@empresa.ec", t)
+        self.assertNotIn("0991234567", t)
+
+    def test_tope_de_respuestas_del_bot(self):
+        r = conversacion.responder(self.cfg_conv(), "¿Qué ofrecen?", "X", "C", 3)
+        self.assertTrue(r["derivar"])
+
+    def test_modo_sombra_deja_borrador_y_aprobar_lo_envia(self):
+        cfg, c = self.cfg_conv(), self.contacto()
+        reg = Registro(cfg.base_registro)
+        r = respuestas.procesar(cfg, reg, c.correo, "correo", "Buenas, ¿qué productos tienen ahora?")
+        self.assertIn("Borrador", r["accion"])
+        conv = reg.conversacion(r["conversacion"])
+        self.assertEqual(conv["estado"], "borrador")
+        self.assertIn("Asistente automático", conv["borrador"])
+        respuestas.aprobar_borrador(cfg, reg, conv["id"], "Coordinadora")
+        self.assertEqual(reg.conversacion(conv["id"])["estado"], "aprobado_sin_cambios")
+        self.assertEqual(reg.respuestas_bot(c.cliente_id), 1)
+        with self.assertRaises(ValueError):  # no se aprueba dos veces
+            respuestas.aprobar_borrador(cfg, reg, conv["id"], "Coordinadora")
+        reg.cerrar()
+
+    def test_correccion_con_precio_se_bloquea(self):
+        cfg, c = self.cfg_conv(), self.contacto()
+        reg = Registro(cfg.base_registro)
+        r = respuestas.procesar(cfg, reg, c.correo, "correo", "Hola, ¿qué servicios ofrecen?")
+        with self.assertRaises(ValueError):
+            respuestas.aprobar_borrador(cfg, reg, r["conversacion"], "Coordinadora", texto="Le dejo en $200")
+        reg.cerrar()
+
+    def test_descartar_pasa_a_asesor(self):
+        cfg, c = self.cfg_conv(), self.contacto()
+        reg = Registro(cfg.base_registro)
+        r = respuestas.procesar(cfg, reg, c.correo, "correo", "Hola, ¿qué servicios ofrecen?")
+        caso = respuestas.descartar_borrador(cfg, reg, r["conversacion"], "Coordinadora")
+        self.assertTrue(caso["lead"])
+        self.assertEqual(reg.conversacion(r["conversacion"])["estado"], "descartado")
+        reg.cerrar()
+
+    def test_precio_va_directo_al_asesor(self):
+        cfg, c = self.cfg_conv(), self.contacto()
+        reg = Registro(cfg.base_registro)
+        r = respuestas.procesar(cfg, reg, c.correo, "correo", "Necesito saber cuánto cuesta un aviso a color")
+        self.assertIn("lead", r)
+        reg.cerrar()
+
+    def test_automatico_solo_en_categorias_habilitadas(self):
+        c = self.contacto()
+        cfg = self.cfg_conv("automatico", auto=("saludo",))
+        reg = Registro(cfg.base_registro)
+        r1 = respuestas.procesar(cfg, reg, c.correo, "correo", "Muchas gracias")
+        self.assertEqual(reg.conversacion(r1["conversacion"])["estado"], "enviado_auto")
+        r2 = respuestas.procesar(cfg, reg, c.correo, "correo", "¿Qué productos tienen?")
+        self.assertEqual(reg.conversacion(r2["conversacion"])["estado"], "borrador")
+        reg.cerrar()
+
+    def test_apagado_no_usa_ia(self):
+        cfg, c = self.cfg_conv("apagado"), self.contacto()
+        reg = Registro(cfg.base_registro)
+        r = respuestas.procesar(cfg, reg, c.correo, "correo", "¿Qué productos tienen?")
+        self.assertNotIn("conversacion", r)
+        self.assertIn("lead", r)
+        reg.cerrar()
+
+    def test_metricas(self):
+        cfg, c = self.cfg_conv(), self.contacto()
+        reg = Registro(cfg.base_registro)
+        r = respuestas.procesar(cfg, reg, c.correo, "correo", "Hola, ¿qué servicios ofrecen?")
+        respuestas.aprobar_borrador(cfg, reg, r["conversacion"], "Coordinadora")
+        m = {x["categoria"]: x for x in respuestas.metricas_ia(reg)}
+        self.assertEqual(m["informacion"]["pct_sin_cambios"], 100.0)
+        reg.cerrar()
+
+    def test_produccion_con_claude_exige_politica_ia(self):
+        cfg = replace(self.cfg, modo="produccion", autorizacion_lopdp="firmada", conv_modo="sombra",
+                      conv_motor="claude")
+        from agente.config import validar
+        with self.assertRaises(ConfigError):
+            validar(cfg)

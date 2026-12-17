@@ -36,6 +36,13 @@ CREATE TABLE IF NOT EXISTS leads (
     estado TEXT,  -- nuevo | asignado | ganado | perdido
     asesor TEXT, nota TEXT, creado TEXT, actualizado TEXT, escalado TEXT DEFAULT ''
 );
+CREATE TABLE IF NOT EXISTS conversaciones (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    cliente_id TEXT, canal TEXT, remitente TEXT, texto_cliente TEXT,
+    categoria TEXT, borrador TEXT, respuesta_final TEXT, derivar INTEGER, motivo TEXT, motor TEXT,
+    estado TEXT,  -- borrador | enviado_auto | aprobado_sin_cambios | aprobado_editado | descartado | derivado
+    revisado_por TEXT, creado TEXT, actualizado TEXT, lead INTEGER
+);
 CREATE TABLE IF NOT EXISTS estado (
     clave TEXT PRIMARY KEY, valor TEXT, fecha TEXT
 );
@@ -210,4 +217,32 @@ class Registro:
 
     def marcar_escalado(self, lead_id: int) -> None:
         self.db.execute("UPDATE leads SET escalado=? WHERE id=?", (ahora(), lead_id))
+        self.db.commit()
+
+    # --- conversación con IA ---------------------------------------------
+    def guardar_conversacion(self, cliente_id: str, canal: str, remitente: str, texto: str, r: dict,
+                             estado: str, lead: int | None = None) -> int:
+        cur = self.db.execute(
+            "INSERT INTO conversaciones (cliente_id, canal, remitente, texto_cliente, categoria, borrador,"
+            " respuesta_final, derivar, motivo, motor, estado, creado, actualizado, lead)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (cliente_id, canal, remitente, texto[:1000], r.get("categoria", ""), r.get("respuesta", ""),
+             r.get("respuesta", "") if estado == "enviado_auto" else "", int(bool(r.get("derivar"))),
+             r.get("motivo", ""), r.get("motor", ""), estado, ahora(), ahora(), lead))
+        self.db.commit()
+        return cur.lastrowid
+
+    def respuestas_bot(self, cliente_id: str, dias: int = 30) -> int:
+        desde = (datetime.now() - timedelta(days=dias)).isoformat(timespec="seconds")
+        return self.db.execute(
+            "SELECT COUNT(*) FROM conversaciones WHERE cliente_id=? AND creado>=? AND estado IN"
+            " ('enviado_auto','aprobado_sin_cambios','aprobado_editado')", (cliente_id, desde)).fetchone()[0]
+
+    def conversacion(self, conv_id: int):
+        return self.db.execute("SELECT * FROM conversaciones WHERE id=?", (conv_id,)).fetchone()
+
+    def cerrar_conversacion(self, conv_id: int, estado: str, por: str = "", final: str = "",
+                            lead: int | None = None) -> None:
+        self.db.execute("UPDATE conversaciones SET estado=?, revisado_por=?, respuesta_final=?, actualizado=?,"
+                        " lead=COALESCE(?, lead) WHERE id=?", (estado, por, final, ahora(), lead, conv_id))
         self.db.commit()

@@ -26,7 +26,26 @@ El bot hace solo todo el primer acercamiento a los clientes que dejaron de compr
 | Ahora no / No me interesa | No le vuelve a escribir en 60 días |
 | No me escriban más / BAJA | Fuera de todos los canales para siempre (toda la empresa) |
 | WHATSAPP + número | Registra el permiso; hay que pasarlo a la base |
-| Cualquier otra cosa | Caso para el asesor, marcado "leer": el bot no lo entendió |
+| ASESOR | Caso para el asesor |
+| Cualquier otra cosa (texto libre) | Depende de `[conversacion].modo`: ver abajo |
+
+### Texto libre: conversación con IA en modo sombra
+
+| Modo | Qué pasa con el texto libre |
+|---|---|
+| `apagado` | Caso para el asesor, sin IA |
+| `sombra` (recomendado para el piloto) | La IA prepara una respuesta; la coordinadora la **envía**, la **corrige** o la **descarta** (y pasa a un asesor) |
+| `automatico` | La IA responde sola **solo** en las categorías de `categorias_automaticas`; el resto sigue en sombra |
+
+La IA solo usa `agente/conocimiento/base_conocimiento.md` (la valida la Gerencia). Límites en código, no en el modelo:
+- Precio, descuento, crédito, plazos, facturas, deudas, reclamos o molestia → **asesor**, sin pasar por la IA.
+- Después de 3 respuestas del bot en 30 días → **asesor**.
+- Al modelo no le llegan correos, teléfonos ni cédulas/RUC del texto.
+- Si la respuesta menciona montos, %, plazos o crédito, se bloquea y va al asesor; lo mismo si la coordinadora intenta enviar una corrección con esos datos.
+- Si la IA falla o se niega, el caso va al asesor.
+- Cada respuesta del bot se firma como "Asistente automático" y ofrece hablar con una persona.
+
+`python -m agente metricas-ia` muestra, por categoría, qué % de borradores salió sin cambios. Una categoría pasa a automático cuando tiene al menos 20 revisados y 90 % sin cambios. Con `motor = "simulado"` todo funciona sin IA y sin enviar datos a nadie; `motor = "claude"` usa la API de Anthropic (`pip install anthropic`, credencial en `ANTHROPIC_API_KEY`) y en producción exige `politica_ia = "aprobada"`.
 
 Los clientes A (cuentas clave) reciben una plantilla propia firmada por la Gerencia y, si responden, el aviso sale marcado `[CUENTA CLAVE]`.
 
@@ -58,6 +77,7 @@ El bot **no negocia precios, no promete fechas, no da crédito**. Todo se config
 - Pausa manual inmediata y **pausa automática** si las bajas de 7 días superan el 2 % (con al menos 50 envíos).
 - La lista de no contactar se revisa al preparar **y** justo antes de enviar.
 - El webhook verifica la firma de Meta si se define `AGENTE_WHATSAPP_APP_SECRET`.
+- La conversación con IA en producción solo arranca con `politica_ia = "aprobada"` (manual G-06 y contrato de encargado de tratamiento con el proveedor de IA).
 - `.gitignore` impide subir bases reales, la configuración y los resultados.
 
 ## Qué tiene que estar encendido
@@ -112,6 +132,10 @@ python -m agente correr --ahora 2026-12-17T10:00
 python -m agente responder --de compras@inmobiliaria-el-oro.example --texto "ME INTERESA"
 python -m agente interesados
 python -m agente gestionar --lead 1 --nota "Le llamé"
+python -m agente responder --de compras@inmobiliaria-el-oro.example --texto "Hola, ¿qué servicios ofrecen?"
+python -m agente borradores
+python -m agente aprobar-borrador --id 1 --por "Prueba"
+python -m agente metricas-ia
 python -m agente estado
 ```
 
@@ -139,7 +163,8 @@ Los envíos reales se probaron con el ciclo de cola (v1); el modo autónomo (v2)
 5. Combo u oferta del mes definida por la Gerencia (`agente/plantillas/oferta_del_mes.txt`).
 6. Aprobación de las reglas por la Presidencia.
 7. Un equipo o servicio de GRANASA siempre encendido para el webhook y las tareas programadas, con un responsable en Sistemas.
-8. Correos de los asesores y de la Gerencia en `[seguimiento]`, y el compromiso de los asesores de atender los casos el mismo día.
+8. Base de conocimiento completada por la Gerencia; para usar Claude: política de IA (G-06) y contrato con Anthropic como encargado de tratamiento.
+9. Correos de los asesores y de la Gerencia en `[seguimiento]`, y el compromiso de los asesores de atender los casos el mismo día.
 
 
 ## Estructura
@@ -156,6 +181,8 @@ agente/
   autonomo.py    ciclo diario autónomo y sus candados
   respuestas.py  clasificación de respuestas sin IA y acciones
   entrada.py     lectura del buzón (IMAP) y webhook de WhatsApp
+  conversacion.py conversación con IA (sombra/automático) y sus límites duros
+  conocimiento/  base de conocimiento del asistente
   seguimiento.py asignación del asesor, aviso con copia y escalamiento
   plantillas/    correos general y de cuenta clave, oferta del mes, plantillas de WhatsApp para Meta
 datos/           base ficticia y su generador

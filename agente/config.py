@@ -63,6 +63,14 @@ class Config:
     whatsapp_plantilla: str
     whatsapp_idioma: str
     autorizacion_lopdp: str
+    politica_ia: str = ""
+    conv_modo: str = "apagado"        # apagado | sombra | automatico
+    conv_motor: str = "simulado"      # simulado (sin IA, para pruebas) | claude
+    conv_modelo: str = "claude-opus-5-5"
+    conv_esfuerzo: str = "low"
+    conv_conocimiento: Path = field(default=Path("agente/conocimiento/base_conocimiento.md"))
+    conv_categorias_auto: tuple[str, ...] = ()
+    conv_max_respuestas: int = 3
     raiz: Path = field(default=Path("."))
 
     @property
@@ -108,6 +116,7 @@ def cargar(ruta: str | Path) -> Config:
 
     g, r, rem, pr, c, w, au, en, se = (d.get(k, {}) for k in (
         "general", "reglas", "remitente", "prueba", "correo", "whatsapp", "autonomia", "entrada", "seguimiento"))
+    cv = d.get("conversacion", {})
     cfg = Config(
         modo=g.get("modo", "prueba"),
         archivo_clientes=p(g.get("archivo_clientes", "datos/clientes_ficticios.csv")),
@@ -153,6 +162,14 @@ def cargar(ruta: str | Path) -> Config:
         whatsapp_plantilla=w.get("plantilla", "reactivacion_cliente_v1"),
         whatsapp_idioma=w.get("idioma", "es"),
         autorizacion_lopdp=g.get("autorizacion_lopdp", ""),
+        politica_ia=g.get("politica_ia", ""),
+        conv_modo=cv.get("modo", "apagado"),
+        conv_motor=cv.get("motor", "simulado"),
+        conv_modelo=cv.get("modelo", "claude-opus-5-5"),
+        conv_esfuerzo=cv.get("esfuerzo", "low"),
+        conv_conocimiento=p(cv.get("base_conocimiento", "agente/conocimiento/base_conocimiento.md")),
+        conv_categorias_auto=tuple(cv.get("categorias_automaticas", [])),
+        conv_max_respuestas=int(cv.get("max_respuestas_bot", 3)),
         raiz=raiz,
     )
     validar(cfg)
@@ -170,6 +187,15 @@ def validar(cfg: Config) -> None:
         raise ConfigError("autonomia.aprobacion debe ser 'plantillas' o 'mensaje'")
     if not 0 <= cfg.hora_inicio < cfg.hora_fin <= 24:
         raise ConfigError("autonomia.hora_inicio y hora_fin no son válidas")
+    if cfg.conv_modo not in ("apagado", "sombra", "automatico"):
+        raise ConfigError("conversacion.modo debe ser 'apagado', 'sombra' o 'automatico'")
+    if cfg.conv_motor not in ("simulado", "claude"):
+        raise ConfigError("conversacion.motor debe ser 'simulado' o 'claude'")
+    if cfg.conv_modo != "apagado" and cfg.conv_motor == "claude" and not cfg.en_prueba \
+            and cfg.politica_ia.strip().lower() != "aprobada":
+        # Manual G-06: no se pasan datos de clientes a una IA sin política aprobada.
+        raise ConfigError("Conversación con IA bloqueada en producción: falta general.politica_ia = \"aprobada\" "
+                          "(política de uso de IA G-06 y contrato de encargado de tratamiento con el proveedor).")
     if not 0 <= cfg.porcentaje_control <= 50:
         raise ConfigError("porcentaje_control debe estar entre 0 y 50")
     if cfg.en_prueba:

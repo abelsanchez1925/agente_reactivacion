@@ -15,6 +15,7 @@ base_registro = "salida/registro.sqlite"
 # Producción queda bloqueada hasta poner aquí "firmada" (acuerdo de datos, base legal
 # documentada y revisión legal LOPDP).
 autorizacion_lopdp = ""
+politica_ia = ""            # "aprobada" cuando exista la política G-06 y el contrato con el proveedor de IA
 
 [reglas]
 dias_dormido = 90          # sin compra en N días = dormido
@@ -48,6 +49,19 @@ escalar_a = []           # a quién se escala si el asesor no registra acción (
 horas_escalamiento = 48
 # Asesores que pueden recibir clientes sin asesor. Si se deja vacío, se toman de la base.
 # asesores = { "Nombre Asesor" = "correo@granasa.com.ec" }
+
+[conversacion]
+# Texto libre de los clientes (lo que no es un botón).
+#   apagado    → va directo al asesor, sin IA.
+#   sombra     → la IA propone una respuesta y la coordinadora la envía, la corrige o la descarta.
+#   automatico → la IA responde sola SOLO en las categorías de categorias_automaticas; el resto, en sombra.
+modo = "sombra"
+motor = "simulado"          # "simulado" no usa IA ni envía datos a nadie; "claude" usa la API de Anthropic
+modelo = "claude-opus-5-5"  # solo con motor = "claude"; credencial en ANTHROPIC_API_KEY
+esfuerzo = "low"
+base_conocimiento = "agente/conocimiento/base_conocimiento.md"
+categorias_automaticas = [] # p. ej. ["saludo", "informacion"] cuando metricas-ia diga que están listas
+max_respuestas_bot = 3      # después de 3 respuestas del bot en 30 días, el cliente pasa a una persona
 
 [entrada]
 imap_host = "imap.gmail.com"   # buzón donde llegan las respuestas por correo

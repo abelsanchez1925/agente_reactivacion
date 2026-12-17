@@ -9,6 +9,10 @@
   python -m agente gestionar --lead 3 --nota "Le llamé, pide cotización"   # el asesor registra su acción
   python -m agente asignar --lead 3 --asesor "Nombre"         # reasignar
   python -m agente cerrar  --lead 3 --resultado ganado
+  python -m agente borradores                                 # respuestas de la IA que esperan a la coordinadora
+  python -m agente aprobar-borrador --id 4 --por "Coordinadora" [--texto "versión corregida"]
+  python -m agente descartar-borrador --id 4 --por "Coordinadora"   # no se envía; pasa a un asesor
+  python -m agente metricas-ia                                # % sin cambios por categoría (qué puede pasar a automático)
   python -m agente pausar  --motivo "Revisar texto" / reanudar / estado
   python -m agente responder --de compras@x.ec --canal correo --texto "ME INTERESA"   # simular o cargar a mano
 
@@ -85,6 +89,15 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--lead", type=int, required=True)
     p.add_argument("--nota", required=True)
     sub.add_parser("escalar", help="Escala casos sin acción (correr cada hora)")
+    sub.add_parser("borradores", help="Respuestas de la IA pendientes de la coordinadora")
+    p = sub.add_parser("aprobar-borrador", help="Envía un borrador de la IA, tal cual o corregido")
+    p.add_argument("--id", type=int, required=True)
+    p.add_argument("--por", required=True)
+    p.add_argument("--texto", default="")
+    p = sub.add_parser("descartar-borrador", help="No envía el borrador y pasa el caso a un asesor")
+    p.add_argument("--id", type=int, required=True)
+    p.add_argument("--por", required=True)
+    sub.add_parser("metricas-ia", help="Qué tan seguido la coordinadora aprueba sin cambios, por categoría")
     p = sub.add_parser("cerrar", help="Registra si hubo venta")
     p.add_argument("--lead", type=int, required=True)
     p.add_argument("--resultado", required=True, choices=("ganado", "perdido"))
@@ -153,6 +166,29 @@ def main(argv: list[str] | None = None) -> int:
             r = respuestas.procesar(cfg, reg, a.de, a.canal, a.texto)
             reg.cerrar()
             print(f"{r['cliente']}: {r['intencion']} → {r['accion']}")
+        elif a.comando == "borradores":
+            reg = Registro(cfg.base_registro)
+            filas = reg.db.execute("SELECT * FROM conversaciones WHERE estado='borrador' ORDER BY id").fetchall()
+            for f in filas:
+                print(f"#{f['id']} {f['cliente_id']} ({f['canal']}, {f['categoria']})\n  Cliente: {f['texto_cliente']}"
+                      f"\n  Propuesta: {f['borrador']}\n")
+            print(f"{len(filas)} borradores pendientes.")
+            reg.cerrar()
+        elif a.comando == "aprobar-borrador":
+            reg = Registro(cfg.base_registro)
+            print(f"Borrador #{a.id}: {respuestas.aprobar_borrador(cfg, reg, a.id, a.por, a.texto)}")
+            reg.cerrar()
+        elif a.comando == "descartar-borrador":
+            reg = Registro(cfg.base_registro)
+            print(f"Borrador #{a.id} descartado → {respuestas.descartar_borrador(cfg, reg, a.id, a.por)['accion']}")
+            reg.cerrar()
+        elif a.comando == "metricas-ia":
+            reg = Registro(cfg.base_registro)
+            for t in respuestas.metricas_ia(reg):
+                print(f"{t['categoria']:18} revisados={t['revisados']:3} sin cambios={t['pct_sin_cambios']:5}%"
+                      f" auto={t.get('enviado_auto', 0)} derivados={t.get('derivado', 0)}"
+                      + ("  ← lista para automático" if t["lista_para_automatico"] else ""))
+            reg.cerrar()
         elif a.comando == "leer-correo":
             for r in entrada.leer_correo(cfg):
                 print(f"{r['cliente']}: {r['intencion']} → {r['accion']}")
