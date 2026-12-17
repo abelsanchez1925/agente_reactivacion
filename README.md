@@ -4,6 +4,18 @@ Versión 1: reglas y plantillas fijas, **sin IA conversacional**. Escribe por co
 
 > **Estado:** prototipo con datos 100 % ficticios. **No usar con datos reales** hasta tener el acuerdo de datos, la base legal documentada y la revisión legal (LOPDP Ecuador). El modo producción está bloqueado por código hasta entonces.
 
+## Pruebas realizadas (17 dic 2026)
+
+| Prueba | Resultado |
+|---|---|
+| 18 pruebas automáticas (reglas, candado de prueba, flujo completo) | Pasan |
+| Corrida sin envío con la base ficticia | 8 mensajes en cola, 17 llamadas para asesores, 19 excluidos, 6 en grupo de control |
+| Correo real por SMTP (Gmail de pruebas) | 2 aprobados enviados al correo de prueba; 6 sin aprobar no salieron |
+| WhatsApp real por la API de Meta (número de prueba, plantilla `hello_world`) | 1 aprobado enviado al celular de prueba |
+| Tope mensual | Los 2 clientes que recibieron correo pasaron a revisión en el ciclo siguiente |
+
+**Falta para el piloto real:** ver "Requisitos antes de usar con clientes reales" más abajo. Además: aprobar la plantilla propia de WhatsApp en la cuenta de Meta de GRANASA, cambiar el token temporal (24 h) por uno permanente de usuario del sistema, y definir dónde corre (un equipo de GRANASA).
+
 ## Qué hace cada semana
 
 | Paso | Quién | Comando | Resultado |
