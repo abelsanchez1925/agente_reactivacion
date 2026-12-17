@@ -46,6 +46,10 @@ def preparar(cfg: Config, ciclo: str, hoy: date) -> dict:
             if d.accion == "automatico":
                 if reg.esta_en_no_contactar(c.correo, c.celular):
                     d.accion, d.canales, d.motivo = "excluido", [], "En la lista de no contactar"
+                elif reg.esta_pospuesto(c.cliente_id, hoy):
+                    d.accion, d.canales, d.motivo = "pospuesto", [], "Respondió 'ahora no': pospuesto"
+                elif reg.mensajes_ultimos_dias(c.cliente_id, cfg.dias_entre_mensajes):
+                    d.accion, d.canales, d.motivo = "en_espera", [], f"Ya recibió un mensaje en los últimos {cfg.dias_entre_mensajes} días"
                 elif reg.mensajes_ultimos_30_dias(c.cliente_id) + len(d.canales) > cfg.max_mensajes_mes:
                     d.accion, d.canales, d.motivo = "revision", [], f"Superaría el tope de {cfg.max_mensajes_mes} mensajes al mes"
             reg.guardar_decision(ciclo, d)
@@ -53,18 +57,19 @@ def preparar(cfg: Config, ciclo: str, hoy: date) -> dict:
             if d.accion == "automatico":
                 for canal in d.canales:
                     if canal == "correo":
-                        asunto, cuerpo = mensajes.correo(c, cfg)
+                        asunto, cuerpo = mensajes.correo(c, cfg, d.plantilla)
                         destino, vista = c.correo, cuerpo
                     else:
-                        asunto = cfg.whatsapp_plantilla
-                        vista = mensajes.whatsapp_vista_previa(c, cfg)
-                        cuerpo = json.dumps({"parametros": mensajes.whatsapp_parametros(c, cfg), "vista_previa": vista},
-                                            ensure_ascii=False)
+                        asunto = mensajes.whatsapp_nombre_plantilla(cfg, d.plantilla)
+                        vista = mensajes.whatsapp_vista_previa(c, cfg, d.plantilla)
+                        cuerpo = json.dumps({"parametros": mensajes.whatsapp_parametros(c, cfg, d.plantilla),
+                                             "plantilla": asunto, "vista_previa": vista}, ensure_ascii=False)
                         destino = c.celular
                     eid = reg.crear_envio(ciclo, c.cliente_id, c.contacto_nombre, canal, destino, asunto, cuerpo)
                     cola.append({
                         "envio_id": eid, "cliente": c.razon_social, "contacto": c.contacto_nombre,
                         "segmento": c.segmento_valor, "asesor": c.asesor or "(sin asesor)", "canal": canal,
+                        "plantilla": d.plantilla, "dias": d.dias_sin_compra,
                         "destinatario": destino, "asunto_o_plantilla": asunto,
                         "vista_previa": vista, "aprobado": "", "comentario": "",
                     })
@@ -119,26 +124,37 @@ def _vista_previa_html(ruta: Path, ciclo: str, cola: list[dict], cfg: Config) ->
 
 
 # --- 2. enviar ------------------------------------------------------------
-def enviar(cfg: Config, ciclo: str, aprobado_por: str) -> dict:
+def enviar(cfg: Config, ciclo: str, aprobado_por: str, aprobados: set[int] | None = None,
+           limite: int | None = None) -> dict:
+    """Envía lo aprobado. Sin `aprobados`, lee la columna 'aprobado' de la cola (modo por mensaje).
+    Con `limite`, lo que excede queda como 'diferido' y vuelve a la cola del día siguiente."""
     out = carpeta_ciclo(cfg, ciclo)
-    ruta_cola = out / "cola_aprobacion.csv"
-    if not ruta_cola.exists():
-        raise RuntimeError(f"No existe {ruta_cola}. Primero ejecute 'preparar'.")
-    with ruta_cola.open(encoding="utf-8-sig", newline="") as f:
-        aprobados = {int(r["envio_id"]) for r in csv.DictReader(f)
-                     if r.get("aprobado", "").strip().lower() in ("si", "sí", "s", "x")}
+    if aprobados is None:
+        ruta_cola = out / "cola_aprobacion.csv"
+        if not ruta_cola.exists():
+            raise RuntimeError(f"No existe {ruta_cola}. Primero ejecute 'preparar'.")
+        with ruta_cola.open(encoding="utf-8-sig", newline="") as f:
+            aprobados = {int(r["envio_id"]) for r in csv.DictReader(f)
+                         if r.get("aprobado", "").strip().lower() in ("si", "sí", "s", "x")}
 
-    responder_a = {c.cliente_id: c.asesor_correo for c in leer_clientes(cfg.archivo_clientes)}
+    base = {c.cliente_id: c for c in leer_clientes(cfg.archivo_clientes)}
+    responder_a = {k: c.asesor_correo for k, c in base.items()}
     reg = Registro(cfg.base_registro)
     conteo = Counter()
     try:
+        enviados = 0
         for e in reg.envios_del_ciclo(ciclo, "pendiente_aprobacion"):
+            if limite is not None and enviados >= limite and e["id"] in aprobados:
+                reg.actualizar_envio(e["id"], "diferido", f"Tope diario de {limite} alcanzado")
+                conteo["diferido"] += 1
+                continue
             if e["id"] not in aprobados:
                 reg.actualizar_envio(e["id"], "rechazado", "No aprobado en la cola")
                 conteo["rechazado"] += 1
                 continue
             # Última verificación: alguien pudo pedir la baja entre preparar y enviar.
-            if reg.esta_en_no_contactar(e["destinatario_real"]):
+            cli = base.get(e["cliente_id"])
+            if reg.esta_en_no_contactar(e["destinatario_real"], *( [cli.correo, cli.celular] if cli else [])):
                 reg.actualizar_envio(e["id"], "rechazado", "Pidió la baja antes del envío")
                 conteo["rechazado"] += 1
                 continue
@@ -149,9 +165,11 @@ def enviar(cfg: Config, ciclo: str, aprobado_por: str) -> dict:
                                            responder_a.get(e["cliente_id"], ""))
                     res = envio.enviar_correo(cfg, m, out / "correos", e["id"])
                 else:
-                    params = json.loads(e["cuerpo"])["parametros"]
-                    res = envio.enviar_whatsapp(cfg, envio.carga_whatsapp(cfg, para, params), out / "whatsapp", e["id"])
+                    datos = json.loads(e["cuerpo"])
+                    carga = envio.carga_whatsapp(cfg, para, datos["parametros"], datos.get("plantilla", ""))
+                    res = envio.enviar_whatsapp(cfg, carga, out / "whatsapp", e["id"])
                 estado = "simulado" if res.startswith("simulado") else "enviado"
+                enviados += 1
                 reg.actualizar_envio(e["id"], estado, res, para, aprobado_por)
                 conteo[estado] += 1
             except envio.EnvioError as err:

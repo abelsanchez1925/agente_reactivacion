@@ -67,10 +67,11 @@ def enviar_correo(cfg: Config, mensaje: EmailMessage, carpeta: Path, envio_id: i
 
 
 # --- WhatsApp -------------------------------------------------------------
-def carga_whatsapp(cfg: Config, para: str, parametros: list[str]) -> dict:
-    plantilla: dict = {"name": cfg.whatsapp_plantilla, "language": {"code": cfg.whatsapp_idioma}}
+def carga_whatsapp(cfg: Config, para: str, parametros: list[str], nombre: str = "") -> dict:
+    nombre = nombre or cfg.whatsapp_plantilla
+    plantilla: dict = {"name": nombre, "language": {"code": cfg.whatsapp_idioma}}
     # hello_world es la plantilla de ejemplo que Meta da con el número de prueba; no lleva variables.
-    if cfg.whatsapp_plantilla != "hello_world":
+    if nombre != "hello_world":
         plantilla["components"] = [{
             "type": "body",
             "parameters": [{"type": "text", "text": p} for p in parametros],

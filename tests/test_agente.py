@@ -6,7 +6,9 @@ from dataclasses import replace
 from datetime import date, timedelta
 from pathlib import Path
 
-from agente import envio, flujo, reglas
+from datetime import datetime
+
+from agente import autonomo, entrada, envio, flujo, reglas, respuestas
 from agente.clientes import Cliente
 from agente.config import ConfigError, cargar
 from agente.registro import Registro
@@ -76,13 +78,17 @@ class TestReglas(Base):
         for e in ("judicial", "agencia", "sector_publico", "calidad", "causa_externa"):
             self.assertEqual(self.accion(exclusion=e).accion, "excluido", e)
 
-    def test_a_y_b_con_asesor_son_llamada(self):
-        for s in ("A", "B"):
-            self.assertEqual(self.accion(segmento_valor=s, asesor="X").accion, "tarea_asesor")
+    def test_v2_el_bot_escribe_a_todos_y_a_usa_plantilla_clave(self):
+        for s in ("A", "B", "C"):
+            d = self.accion(segmento_valor=s, asesor="X")
+            self.assertEqual(d.accion, "automatico", s)
+            self.assertEqual(d.plantilla, "cuenta_clave" if s == "A" else "general")
 
-    def test_a_sin_asesor_va_a_revision_y_b_sin_asesor_a_correo(self):
-        self.assertEqual(self.accion(segmento_valor="A").accion, "revision")
-        self.assertEqual(self.accion(segmento_valor="B").accion, "automatico")
+    def test_v1_sigue_disponible_por_configuracion(self):
+        cfg = replace(self.cfg, segmentos_asesor=("A", "B"))
+        self.assertEqual(reglas.decidir(cliente(segmento_valor="A", asesor="X"), cfg, HOY).accion, "tarea_asesor")
+        self.assertEqual(reglas.decidir(cliente(segmento_valor="A"), cfg, HOY).accion, "revision")
+        self.assertEqual(reglas.decidir(cliente(segmento_valor="B"), cfg, HOY).accion, "automatico")
 
     def test_whatsapp_solo_con_optin(self):
         self.assertNotIn("whatsapp", self.accion().canales)
@@ -147,8 +153,9 @@ class TestFlujo(Base):
         reg.agregar_no_contactar(baja, "test")
         reg.cerrar()
         res = flujo.enviar(self.cfg, "T1", "Maru")
-        self.assertEqual(res.get("rechazado"), 1)
-        self.assertEqual(res.get("simulado"), len(filas) - 1)
+        mismo_cliente = sum(1 for f in filas if f["cliente"] == filas[0]["cliente"])
+        self.assertEqual(res.get("rechazado"), mismo_cliente)  # la baja cubre todos sus canales
+        self.assertEqual(res.get("simulado"), len(filas) - mismo_cliente)
         for eml in (self.cfg.carpeta_salida / "T1" / "correos").glob("*.eml"):
             texto = eml.read_text()
             self.assertIn("To: prueba@abel.example", texto)
@@ -172,6 +179,99 @@ class TestFlujo(Base):
         cfg = replace(self.cfg, max_mensajes_mes=0)
         r = flujo.preparar(cfg, "T4", HOY)
         self.assertEqual(r["cola"], 0)
+
+
+class TestRespuestas(Base):
+    def test_clasificar(self):
+        casos = {"ME INTERESA": "interes", "Sí": "interes", "Me interesa, llámenme": "humano",
+                 "Ahora no, gracias": "ahora_no", "No me interesa": "ahora_no", "BAJA": "baja",
+                 "No me escriban más": "baja", "Hablar con alguien": "humano", "WHATSAPP 0991234567": "whatsapp",
+                 "¿Cuánto cuesta media página?": "otro",
+                 "Ahora no\n\nEl lun, 15 dic escribió:\n> ME INTERESA": "ahora_no"}
+        for texto, esperado in casos.items():
+            self.assertEqual(respuestas.clasificar(texto), esperado, texto)
+
+    def enviar_uno(self):
+        flujo.preparar(self.cfg, "R1", HOY)
+        reg = Registro(self.cfg.base_registro)
+        e = reg.envios_del_ciclo("R1")[0]
+        reg.cerrar()
+        flujo.enviar(self.cfg, "R1", "test", aprobados={e["id"]})
+        return e
+
+    def test_respuesta_en_prueba_se_identifica_por_el_envio(self):
+        e = self.enviar_uno()
+        reg = Registro(self.cfg.base_registro)
+        r = respuestas.procesar(self.cfg, reg, "prueba@abel.example", "correo", "Me interesa")
+        self.assertEqual(r["cliente_id"], e["cliente_id"])
+        self.assertEqual(len(reg.leads("nuevo")), 1)
+        reg.cerrar()
+
+    def test_baja_y_ahora_no(self):
+        e = self.enviar_uno()
+        reg = Registro(self.cfg.base_registro)
+        respuestas.procesar(self.cfg, reg, e["destinatario_real"], "correo", "Ahora no")
+        self.assertTrue(reg.esta_pospuesto(e["cliente_id"], HOY))
+        respuestas.procesar(self.cfg, reg, e["destinatario_real"], "correo", "BAJA")
+        self.assertTrue(reg.esta_en_no_contactar(e["destinatario_real"]))
+        reg.cerrar()
+
+    def test_webhook_botones(self):
+        carga = {"entry": [{"changes": [{"value": {"messages": [
+            {"from": "593990000001", "type": "button", "button": {"text": "Me interesa", "payload": "x"}},
+            {"from": "593990000002", "type": "text", "text": {"body": "BAJA"}}]}}]}]}
+        self.assertEqual(entrada.mensajes_de_webhook(carga),
+                         [("593990000001", "Me interesa"), ("593990000002", "BAJA")])
+        self.assertTrue(entrada.firma_valida(b"{}", "sha256=" + __import__("hmac").new(
+            b"s", b"{}", "sha256").hexdigest(), "s"))
+        self.assertFalse(entrada.firma_valida(b"{}", "sha256=00", "s"))
+
+
+class TestAutonomo(Base):
+    JUEVES = datetime(2026, 12, 17, 10, 0)
+
+    def test_sin_aprobacion_no_envia(self):
+        r = autonomo.correr(self.cfg, self.JUEVES)
+        self.assertFalse(r["enviado"])
+        self.assertIn("aprobadas", r["motivo"])
+
+    def test_aprobado_envia_hasta_el_tope_y_difiere_el_resto(self):
+        cfg = replace(self.cfg, tope_diario=5)
+        autonomo.aprobar(cfg, "Maru")
+        r = autonomo.correr(cfg, self.JUEVES)
+        self.assertEqual(r["resultado"].get("simulado"), 5)
+        self.assertGreater(r["resultado"].get("diferido", 0), 0)
+        self.assertNotIn("rechazado", r["resultado"])
+
+    def test_no_repite_cliente_dentro_de_14_dias(self):
+        autonomo.aprobar(self.cfg, "Maru")
+        autonomo.correr(self.cfg, self.JUEVES)
+        r = autonomo.correr(self.cfg, datetime(2026, 12, 18, 10, 0))
+        self.assertEqual(r["resultado"], {})
+
+    def test_candados(self):
+        autonomo.aprobar(self.cfg, "Maru")
+        self.assertIn("Fin de semana", autonomo.correr(self.cfg, datetime(2026, 12, 19, 10, 0))["motivo"])
+        self.assertIn("horario", autonomo.correr(self.cfg, datetime(2026, 12, 17, 20, 0))["motivo"])
+        autonomo.pausar(self.cfg, "prueba")
+        self.assertIn("pausa", autonomo.correr(self.cfg, self.JUEVES)["motivo"])
+        autonomo.reanudar(self.cfg)
+        cambiado = replace(self.cfg, tope_diario=999)
+        self.assertIn("Cambiaron", autonomo.correr(cambiado, self.JUEVES)["motivo"])
+
+    def test_pausa_automatica_por_bajas(self):
+        cfg = replace(self.cfg, umbral_bajas_pct=2.0)
+        autonomo.aprobar(cfg, "Maru")
+        reg = Registro(cfg.base_registro)
+        for i in range(60):
+            eid = reg.crear_envio("X", f"C{i}", "c", "correo", f"c{i}@x.example", "a", "b")
+            reg.actualizar_envio(eid, "simulado")
+        for i in range(3):
+            reg.registrar_respuesta(f"C{i}", "correo", "baja")
+        reg.cerrar()
+        r = autonomo.correr(cfg, self.JUEVES)
+        self.assertIn("Pausa automática", r["motivo"])
+        self.assertTrue(autonomo.estado(cfg)["pausa"])
 
 
 if __name__ == "__main__":

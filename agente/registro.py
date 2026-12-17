@@ -27,9 +27,22 @@ CREATE TABLE IF NOT EXISTS respuestas (
 CREATE TABLE IF NOT EXISTS no_contactar (
     identificador TEXT PRIMARY KEY, fecha TEXT, origen TEXT
 );
+CREATE TABLE IF NOT EXISTS pospuestos (
+    cliente_id TEXT PRIMARY KEY, hasta TEXT, fecha TEXT
+);
+CREATE TABLE IF NOT EXISTS leads (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    cliente_id TEXT, canal TEXT, intencion TEXT, texto TEXT, prioridad TEXT,
+    estado TEXT,  -- nuevo | asignado | ganado | perdido
+    asesor TEXT, nota TEXT, creado TEXT, actualizado TEXT
+);
+CREATE TABLE IF NOT EXISTS estado (
+    clave TEXT PRIMARY KEY, valor TEXT, fecha TEXT
+);
 """
 
-TIPOS_RESPUESTA = ("respuesta", "baja", "optin_whatsapp", "cotizacion", "compra")
+TIPOS_RESPUESTA = ("respuesta", "baja", "optin_whatsapp", "cotizacion", "compra",
+                   "interes", "ahora_no", "humano", "otro")
 
 
 def ahora() -> str:
@@ -114,4 +127,68 @@ class Registro:
             "INSERT INTO respuestas (cliente_id, canal, tipo, fecha, nota) VALUES (?,?,?,?,?)",
             (cliente_id, canal, tipo, ahora(), nota),
         )
+        self.db.commit()
+
+    # --- estado del bot (pausa, plantillas aprobadas) -------------------------
+    def poner_estado(self, clave: str, valor: str) -> None:
+        self.db.execute("INSERT OR REPLACE INTO estado VALUES (?,?,?)", (clave, valor, ahora()))
+        self.db.commit()
+
+    def leer_estado(self, clave: str) -> tuple[str, str] | None:
+        r = self.db.execute("SELECT valor, fecha FROM estado WHERE clave=?", (clave,)).fetchone()
+        return (r["valor"], r["fecha"]) if r else None
+
+    # --- secuencia --------------------------------------------------------
+    def mensajes_ultimos_dias(self, cliente_id: str, dias: int) -> int:
+        desde = (datetime.now() - timedelta(days=dias)).isoformat(timespec="seconds")
+        return self.db.execute(
+            "SELECT COUNT(*) FROM envios WHERE cliente_id=? AND estado IN ('enviado','simulado') AND enviado>=?",
+            (cliente_id, desde)).fetchone()[0]
+
+    def posponer(self, cliente_id: str, dias: int) -> None:
+        hasta = (datetime.now() + timedelta(days=dias)).date().isoformat()
+        self.db.execute("INSERT OR REPLACE INTO pospuestos VALUES (?,?,?)", (cliente_id, hasta, ahora()))
+        self.db.commit()
+
+    def esta_pospuesto(self, cliente_id: str, hoy) -> bool:
+        r = self.db.execute("SELECT hasta FROM pospuestos WHERE cliente_id=?", (cliente_id,)).fetchone()
+        return bool(r and r["hasta"] > hoy.isoformat())
+
+    def tasa_bajas(self, dias: int = 7) -> tuple[int, int]:
+        """(bajas, enviados) en los últimos N días."""
+        desde = (datetime.now() - timedelta(days=dias)).isoformat(timespec="seconds")
+        env = self.db.execute("SELECT COUNT(*) FROM envios WHERE estado IN ('enviado','simulado') AND enviado>=?",
+                              (desde,)).fetchone()[0]
+        bajas = self.db.execute("SELECT COUNT(DISTINCT cliente_id) FROM respuestas WHERE tipo='baja' AND fecha>=?",
+                                (desde,)).fetchone()[0]
+        return bajas, env
+
+    # --- interesados para la coordinadora -----------------------------------
+    def crear_lead(self, cliente_id, canal, intencion, texto, prioridad) -> int:
+        abierto = self.db.execute(
+            "SELECT id FROM leads WHERE cliente_id=? AND estado IN ('nuevo','asignado')", (cliente_id,)).fetchone()
+        if abierto:  # no duplicar: se anota en el lead abierto
+            self.db.execute("UPDATE leads SET texto=texto||' | '||?, actualizado=? WHERE id=?",
+                            (texto, ahora(), abierto["id"]))
+            self.db.commit()
+            return abierto["id"]
+        cur = self.db.execute(
+            "INSERT INTO leads (cliente_id, canal, intencion, texto, prioridad, estado, asesor, nota, creado, actualizado)"
+            " VALUES (?,?,?,?,?,'nuevo','','',?,?)", (cliente_id, canal, intencion, texto, prioridad, ahora(), ahora()))
+        self.db.commit()
+        return cur.lastrowid
+
+    def leads(self, estado: str | None = None) -> list[sqlite3.Row]:
+        if estado:
+            return self.db.execute("SELECT * FROM leads WHERE estado=? ORDER BY prioridad, id", (estado,)).fetchall()
+        return self.db.execute("SELECT * FROM leads ORDER BY id").fetchall()
+
+    def actualizar_lead(self, lead_id: int, estado: str, asesor: str = "", nota: str = "") -> None:
+        if estado not in ("nuevo", "asignado", "ganado", "perdido"):
+            raise ValueError("estado debe ser nuevo, asignado, ganado o perdido")
+        if not self.db.execute("SELECT 1 FROM leads WHERE id=?", (lead_id,)).fetchone():
+            raise ValueError(f"No existe el interesado #{lead_id}")
+        self.db.execute(
+            "UPDATE leads SET estado=?, asesor=COALESCE(NULLIF(?,''), asesor), nota=COALESCE(NULLIF(?,''), nota),"
+            " actualizado=? WHERE id=?", (estado, asesor, nota, ahora(), lead_id))
         self.db.commit()

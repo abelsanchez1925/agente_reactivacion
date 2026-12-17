@@ -2,6 +2,9 @@
 # Los secretos van en variables de entorno:
 #   AGENTE_SMTP_CLAVE       clave de aplicación del correo que envía
 #   AGENTE_WHATSAPP_TOKEN   token de acceso de la API de WhatsApp (Meta)
+#   AGENTE_IMAP_CLAVE       clave para leer el buzón de respuestas (si no, usa AGENTE_SMTP_CLAVE)
+#   AGENTE_WEBHOOK_VERIFY_TOKEN  texto secreto que usted inventa y pone también en Meta
+#   AGENTE_WHATSAPP_APP_SECRET   secreto de la app de Meta, para verificar que el aviso viene de Meta
 
 [general]
 # "prueba": todo mensaje se desvía a [prueba]. "produccion": envía a clientes reales.
@@ -18,14 +21,32 @@ dias_dormido = 90          # sin compra en N días = dormido
 dias_mora_maxima = 60      # no se escribe a quien debe más de N días
 porcentaje_control = 20    # % de dormidos elegibles que no recibe nada (grupo de control)
 max_mensajes_mes = 2       # tope por cliente, sumando canales
-segmentos_asesor = ["A", "B"]   # estos los llama el asesor; el resto recibe mensaje automático
-# Si no tienen asesor, solo estos segmentos reciben mensaje automático; el resto va a revisión
-# para que la Gerencia asigne un asesor.
-segmentos_sin_asesor_automatico = ["B", "C"]
+# Modelo v2: el bot escribe a todos. Si pone segmentos aquí (p. ej. ["A"]), esos vuelven
+# a ser llamada del asesor en lugar de mensaje automático.
+segmentos_asesor = []
+segmentos_sin_asesor_automatico = ["B", "C"]   # solo aplica a segmentos_asesor
+segmentos_cuenta_clave = ["A"]   # reciben la plantilla propia firmada por la Gerencia
+dias_entre_mensajes = 14         # no volver a escribir al mismo cliente antes de N días
+dias_posponer = 60               # si responde "ahora no"
 dominios_personales = ["gmail.com", "hotmail.com", "outlook.com", "yahoo.com", "live.com", "icloud.com"]
+
+[autonomia]
+# "plantillas": la coordinadora aprueba textos y reglas una vez y el bot envía solo.
+# "mensaje": modelo v1, cada mensaje se aprueba en la cola.
+aprobacion = "plantillas"
+tope_diario = 40          # máximo de mensajes por día; el resto sale al día siguiente
+hora_inicio = 8           # horario de envío, lunes a viernes
+hora_fin = 18
+umbral_bajas_pct = 2.0    # si las bajas de 7 días lo superan, el bot se pausa solo
+coordinadora_correo = ""  # recibe el aviso de cada interesado (en prueba se desvía a [prueba].correo)
+
+[entrada]
+imap_host = "imap.gmail.com"   # buzón donde llegan las respuestas por correo
+imap_usuario = ""              # por defecto, el mismo de smtp_usuario
 
 [remitente]
 nombre = "Equipo Comercial Diario EXTRA"
+firma_gerencia = "Gerencia Comercial"   # firma de la plantilla de cuenta clave
 correo = ""          # en producción: buzón corporativo de GRANASA
 correo_bajas = ""    # buzón que recibe las bajas
 empresa = "Diario EXTRA"
@@ -45,4 +66,5 @@ envio = "archivo"   # "archivo" escribe el JSON en salida/; "api" llama a la API
 version_api = "v23.0"   # verificar la versión vigente en developers.facebook.com
 phone_number_id = ""    # ID del número (de prueba o de GRANASA) en Meta
 plantilla = "hello_world"   # plantilla de ejemplo de Meta; luego "reactivacion_cliente_v1" ya aprobada
+plantilla_cuenta_clave = "hello_world"   # luego "reactivacion_cuenta_clave_v1"
 idioma = "en_US"            # hello_world está en en_US; la plantilla propia en "es"

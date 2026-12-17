@@ -29,11 +29,24 @@ class Config:
     max_mensajes_mes: int
     segmentos_asesor: tuple[str, ...]
     segmentos_sin_asesor_automatico: tuple[str, ...]
+    segmentos_cuenta_clave: tuple[str, ...]
+    dias_entre_mensajes: int
+    dias_posponer: int
+    aprobacion: str  # "plantillas" (autónomo) | "mensaje" (cola semanal)
+    tope_diario: int
+    hora_inicio: int
+    hora_fin: int
+    umbral_bajas_pct: float
+    coordinadora_correo: str
+    imap_host: str
+    imap_usuario: str
     dominios_personales: tuple[str, ...]
     remitente_nombre: str
     remitente_correo: str
     empresa: str
     correo_bajas: str
+    firma_gerencia: str
+    whatsapp_plantilla_clave: str
     destinatario_prueba_correo: str
     destinatario_prueba_whatsapp: str
     envio_correo: str  # "archivo" | "smtp"
@@ -58,6 +71,18 @@ class Config:
             raise ConfigError("Falta la variable de entorno AGENTE_SMTP_CLAVE")
         return clave
 
+    def imap_clave(self) -> str:
+        clave = os.environ.get("AGENTE_IMAP_CLAVE", "") or os.environ.get("AGENTE_SMTP_CLAVE", "")
+        if not clave:
+            raise ConfigError("Falta la variable de entorno AGENTE_IMAP_CLAVE (o AGENTE_SMTP_CLAVE)")
+        return clave
+
+    def webhook_token(self) -> str:
+        t = os.environ.get("AGENTE_WEBHOOK_VERIFY_TOKEN", "")
+        if not t:
+            raise ConfigError("Falta la variable de entorno AGENTE_WEBHOOK_VERIFY_TOKEN")
+        return t
+
     def whatsapp_token(self) -> str:
         token = os.environ.get("AGENTE_WHATSAPP_TOKEN", "")
         if not token:
@@ -77,7 +102,8 @@ def cargar(ruta: str | Path) -> Config:
         q = Path(valor)
         return q if q.is_absolute() else raiz / q
 
-    g, r, rem, pr, c, w = (d.get(k, {}) for k in ("general", "reglas", "remitente", "prueba", "correo", "whatsapp"))
+    g, r, rem, pr, c, w, au, en = (d.get(k, {}) for k in (
+        "general", "reglas", "remitente", "prueba", "correo", "whatsapp", "autonomia", "entrada"))
     cfg = Config(
         modo=g.get("modo", "prueba"),
         archivo_clientes=p(g.get("archivo_clientes", "datos/clientes_ficticios.csv")),
@@ -87,13 +113,26 @@ def cargar(ruta: str | Path) -> Config:
         dias_mora_maxima=int(r.get("dias_mora_maxima", 60)),
         porcentaje_control=int(r.get("porcentaje_control", 20)),
         max_mensajes_mes=int(r.get("max_mensajes_mes", 2)),
-        segmentos_asesor=tuple(r.get("segmentos_asesor", ["A", "B"])),
+        segmentos_asesor=tuple(r.get("segmentos_asesor", [])),
         segmentos_sin_asesor_automatico=tuple(r.get("segmentos_sin_asesor_automatico", ["B", "C"])),
+        segmentos_cuenta_clave=tuple(r.get("segmentos_cuenta_clave", ["A"])),
+        dias_entre_mensajes=int(r.get("dias_entre_mensajes", 14)),
+        dias_posponer=int(r.get("dias_posponer", 60)),
+        aprobacion=au.get("aprobacion", "plantillas"),
+        tope_diario=int(au.get("tope_diario", 40)),
+        hora_inicio=int(au.get("hora_inicio", 8)),
+        hora_fin=int(au.get("hora_fin", 18)),
+        umbral_bajas_pct=float(au.get("umbral_bajas_pct", 2.0)),
+        coordinadora_correo=au.get("coordinadora_correo", ""),
+        imap_host=en.get("imap_host", ""),
+        imap_usuario=en.get("imap_usuario", ""),
         dominios_personales=tuple(r.get("dominios_personales", ["gmail.com", "hotmail.com", "outlook.com", "yahoo.com", "live.com", "icloud.com"])),
         remitente_nombre=rem.get("nombre", "Equipo Comercial"),
         remitente_correo=rem.get("correo", ""),
         empresa=rem.get("empresa", "GRANASA - Diario EXTRA"),
         correo_bajas=rem.get("correo_bajas", ""),
+        firma_gerencia=rem.get("firma_gerencia", "Gerencia Comercial"),
+        whatsapp_plantilla_clave=w.get("plantilla_cuenta_clave", w.get("plantilla", "reactivacion_cuenta_clave_v1")),
         destinatario_prueba_correo=pr.get("correo", ""),
         destinatario_prueba_whatsapp=pr.get("whatsapp", ""),
         envio_correo=c.get("envio", "archivo"),
@@ -119,6 +158,10 @@ def validar(cfg: Config) -> None:
         raise ConfigError("correo.envio debe ser 'archivo' o 'smtp'")
     if cfg.envio_whatsapp not in ("archivo", "api"):
         raise ConfigError("whatsapp.envio debe ser 'archivo' o 'api'")
+    if cfg.aprobacion not in ("plantillas", "mensaje"):
+        raise ConfigError("autonomia.aprobacion debe ser 'plantillas' o 'mensaje'")
+    if not 0 <= cfg.hora_inicio < cfg.hora_fin <= 24:
+        raise ConfigError("autonomia.hora_inicio y hora_fin no son válidas")
     if not 0 <= cfg.porcentaje_control <= 50:
         raise ConfigError("porcentaje_control debe estar entre 0 y 50")
     if cfg.en_prueba:

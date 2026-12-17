@@ -1,4 +1,16 @@
-"""Uso:
+"""Uso (modelo autónomo, por defecto):
+
+  python -m agente aprobar-plantillas --por "Coordinadora"   # una vez, y cada vez que cambie un texto o regla
+  python -m agente correr                                     # cada día hábil (tarea programada)
+  python -m agente leer-correo                                # cada 15 min: procesa respuestas por correo
+  python -m agente webhook --puerto 8080                      # siempre encendido: respuestas de WhatsApp
+  python -m agente interesados                                # lo que ve la coordinadora
+  python -m agente asignar --lead 3 --asesor "Nombre"
+  python -m agente cerrar  --lead 3 --resultado ganado
+  python -m agente pausar  --motivo "Revisar texto" / reanudar / estado
+  python -m agente responder --de compras@x.ec --canal correo --texto "ME INTERESA"   # simular o cargar a mano
+
+Uso con aprobación de cada mensaje (modelo v1):
 
   python -m agente preparar  --ciclo 2026-S51
   python -m agente enviar    --ciclo 2026-S51 --aprobado-por "Maru"
@@ -14,7 +26,9 @@ import argparse
 import sys
 from datetime import date
 
-from . import flujo
+from datetime import datetime
+
+from . import autonomo, entrada, flujo, respuestas
 from .config import ConfigError, cargar
 from .registro import TIPOS_RESPUESTA, Registro
 
@@ -44,6 +58,31 @@ def main(argv: list[str] | None = None) -> int:
 
     p = sub.add_parser("reporte", help="Reporte semanal para el seguimiento")
     p.add_argument("--ciclo", required=True)
+
+    p = sub.add_parser("aprobar-plantillas", help="La coordinadora aprueba textos y reglas vigentes")
+    p.add_argument("--por", required=True)
+    p = sub.add_parser("correr", help="Ciclo diario autónomo (respeta pausa, horario y topes)")
+    p.add_argument("--ahora", help="Fecha y hora simuladas AAAA-MM-DDTHH:MM (pruebas)")
+    p = sub.add_parser("pausar", help="Detiene todos los envíos")
+    p.add_argument("--motivo", default="Pausa manual")
+    sub.add_parser("reanudar", help="Quita la pausa")
+    sub.add_parser("estado", help="Estado del bot")
+    p = sub.add_parser("responder", help="Procesa una respuesta (simulada o cargada a mano)")
+    p.add_argument("--de", required=True, help="Correo o celular de quien responde")
+    p.add_argument("--canal", default="correo", choices=("correo", "whatsapp"))
+    p.add_argument("--texto", required=True)
+    sub.add_parser("leer-correo", help="Procesa respuestas no leídas del buzón (IMAP)")
+    p = sub.add_parser("webhook", help="Servidor que recibe respuestas de WhatsApp")
+    p.add_argument("--puerto", type=int, default=8080)
+    p = sub.add_parser("interesados", help="Clientes interesados para la coordinadora")
+    p.add_argument("--estado", choices=("nuevo", "asignado", "ganado", "perdido"))
+    p = sub.add_parser("asignar", help="La coordinadora asigna un asesor a un interesado")
+    p.add_argument("--lead", type=int, required=True)
+    p.add_argument("--asesor", required=True)
+    p = sub.add_parser("cerrar", help="Registra si hubo venta")
+    p.add_argument("--lead", type=int, required=True)
+    p.add_argument("--resultado", required=True, choices=("ganado", "perdido"))
+    p.add_argument("--nota", default="")
 
     a = ap.parse_args(argv)
     try:
@@ -80,6 +119,56 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{a.contacto} quedó en la lista de no contactar")
         elif a.comando == "reporte":
             print(flujo.reporte(cfg, a.ciclo))
+        elif a.comando == "aprobar-plantillas":
+            print(f"Aprobado por {a.por}. Huella {autonomo.aprobar(cfg, a.por)}. "
+                  "Si cambia un texto o una regla, el bot se detiene hasta una nueva aprobación.")
+        elif a.comando == "correr":
+            ahora = datetime.fromisoformat(a.ahora) if a.ahora else None
+            r = autonomo.correr(cfg, ahora)
+            if not r["enviado"]:
+                print(f"No se envió nada: {r['motivo']}")
+            else:
+                print(f"{r['ciclo']}: " + (", ".join(f"{k}={v}" for k, v in sorted(r["resultado"].items())) or "nadie nuevo para contactar hoy"))
+        elif a.comando == "pausar":
+            autonomo.pausar(cfg, a.motivo)
+            print("Bot en pausa. No sale nada hasta 'reanudar'.")
+        elif a.comando == "reanudar":
+            autonomo.reanudar(cfg)
+            print("Pausa retirada.")
+        elif a.comando == "estado":
+            e = autonomo.estado(cfg)
+            print(f"Pausa: {e['pausa'] or 'no'}")
+            print(f"Plantillas aprobadas por: {e['aprobado_por'] or '(nadie)'} {e['aprobado_el']} · "
+                  f"{'vigentes' if e['plantillas_vigentes'] else 'CAMBIARON, hay que aprobar de nuevo'}")
+            print(f"Últimos 7 días: {e['enviados_7d']} enviados, {e['bajas_7d']} bajas")
+            print("Interesados:", ", ".join(f"{k}={v}" for k, v in e["interesados"].items()) or "ninguno")
+        elif a.comando == "responder":
+            reg = Registro(cfg.base_registro)
+            r = respuestas.procesar(cfg, reg, a.de, a.canal, a.texto)
+            reg.cerrar()
+            print(f"{r['cliente']}: {r['intencion']} → {r['accion']}")
+        elif a.comando == "leer-correo":
+            for r in entrada.leer_correo(cfg):
+                print(f"{r['cliente']}: {r['intencion']} → {r['accion']}")
+        elif a.comando == "webhook":
+            entrada.servidor_webhook(cfg, a.puerto)
+        elif a.comando == "interesados":
+            reg = Registro(cfg.base_registro)
+            filas = reg.leads(a.estado)
+            reg.cerrar()
+            for l in filas:
+                print(f"#{l['id']} [{l['prioridad'][2:]}] {l['cliente_id']} · {l['intencion']} por {l['canal']} · "
+                      f"{l['estado']}{(' → ' + l['asesor']) if l['asesor'] else ''} · {l['texto'][:60]!r}")
+            if not filas:
+                print("No hay interesados.")
+        elif a.comando in ("asignar", "cerrar"):
+            reg = Registro(cfg.base_registro)
+            if a.comando == "asignar":
+                reg.actualizar_lead(a.lead, "asignado", asesor=a.asesor)
+            else:
+                reg.actualizar_lead(a.lead, a.resultado, nota=a.nota)
+            reg.cerrar()
+            print(f"Interesado #{a.lead} actualizado")
     except (RuntimeError, ValueError, ConfigError) as e:
         print(f"Error: {e}", file=sys.stderr)
         return 1

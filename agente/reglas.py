@@ -1,6 +1,11 @@
 """Reglas de negocio: quién se contacta, por qué canal y quién no.
 
-Reglas acordadas (borrador, pendiente de aprobación de la Presidencia):
+Modelo v2 (17 dic): el bot hace todo el primer acercamiento, también a clientes
+grandes; los segmentos de cuenta clave (A) reciben una plantilla propia firmada por
+la Gerencia. `segmentos_asesor` queda vacío por defecto; si se llena, esos segmentos
+vuelven a ser llamada del asesor (modelo v1).
+
+Reglas (borrador, pendiente de aprobación de la Presidencia):
 - No se contacta a quien pidió no ser contactado (LOPDP art. 16).
 - No se contacta a excluidos: judiciales, agencias, sector público, perdidos por
   calidad o por causa externa.
@@ -42,6 +47,7 @@ class Decision:
     motivo: str = ""
     canales: list[str] = field(default_factory=list)
     dias_sin_compra: int | None = None
+    plantilla: str = "general"  # general | cuenta_clave
 
 
 def en_grupo_control(cliente_id: str, porcentaje: int) -> bool:
@@ -107,7 +113,11 @@ def decidir(c: Cliente, cfg: Config, hoy: date) -> Decision:
         return d
 
     d.accion, d.canales = "automatico", canales
-    d.motivo = "Cliente C o sin asesor: mensaje automático"
+    if c.segmento_valor in cfg.segmentos_cuenta_clave:
+        d.plantilla = "cuenta_clave"
+        d.motivo = f"Cliente {c.segmento_valor}: mensaje automático de cuenta clave (firma la Gerencia)"
+    else:
+        d.motivo = f"Cliente {c.segmento_valor}: mensaje automático"
     return d
 
 

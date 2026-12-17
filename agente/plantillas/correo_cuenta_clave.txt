@@ -1,0 +1,16 @@
+Asunto: $contacto_nombre, queremos volver a trabajar con $razon_social
+---
+Estimado/a $contacto_nombre:
+
+Le escribo personalmente desde la Gerencia Comercial de $empresa. $razon_social ha sido un cliente importante para nosotros y notamos que hace un tiempo no trabajamos juntos. Queremos saber cómo podemos volver a ser útiles para su empresa.
+
+$oferta
+
+Si responde este correo con ME INTERESA o LLAMAR, le asigno hoy mismo una persona de mi equipo para atenderle directamente. Si en este momento no lo necesita, responda AHORA NO y le escribiremos más adelante.
+
+Saludos cordiales,
+$firma_gerencia
+Gerencia Comercial · $empresa
+
+---
+Por qué recibe este correo: usted es contacto de $razon_social, que ha contratado servicios de $empresa. Usamos su correo de trabajo, que consta en nuestros registros de facturación y cotización, solo para informarle sobre nuestros productos. Si no desea recibir más mensajes, responda con la palabra BAJA o escriba a $correo_bajas y no le volveremos a contactar por ningún canal.
