@@ -204,8 +204,45 @@ class TestRespuestas(Base):
         reg = Registro(self.cfg.base_registro)
         r = respuestas.procesar(self.cfg, reg, "prueba@abel.example", "correo", "Me interesa")
         self.assertEqual(r["cliente_id"], e["cliente_id"])
-        self.assertEqual(len(reg.leads("nuevo")), 1)
+        self.assertEqual(len(reg.leads("asignado")), 1)
+        self.assertTrue(r["asesor"])
         reg.cerrar()
+
+    def test_asignacion_por_asesor_o_por_carga_y_copias_en_prueba(self):
+        cfg = replace(self.cfg, copias_seguimiento=("maru@granasa.example", "nicole@granasa.example"),
+                      asesores={"Ana": "ana@granasa.example", "Beto": "beto@granasa.example"})
+        reg = Registro(cfg.base_registro)
+        from agente.seguimiento import elegir_asesor
+        self.assertEqual(elegir_asesor(cfg, reg, cliente(asesor="Carla"))[0], "Carla")
+        primero = elegir_asesor(cfg, reg, cliente())[0]
+        lid = reg.crear_lead("X1", "correo", "interes", "t", "2")
+        reg.actualizar_lead(lid, "asignado", asesor=primero)
+        segundo = elegir_asesor(cfg, reg, cliente())[0]
+        self.assertNotEqual(primero, segundo)  # balancea por carga
+        reg.cerrar()
+        e = self.enviar_uno()
+        reg = Registro(cfg.base_registro)
+        respuestas.procesar(cfg, reg, e["destinatario_real"], "correo", "Me interesa")
+        reg.cerrar()
+        avisos = list((cfg.carpeta_salida / "avisos").glob("*.eml"))
+        texto = avisos[0].read_text()
+        self.assertIn("To: prueba@abel.example", texto)
+        self.assertNotIn("\nCc:", texto)  # en prueba ninguna copia sale de verdad
+        self.assertIn("Copia a: maru@granasa.example, nicole@granasa.example", texto)
+
+    def test_escalamiento(self):
+        from agente import seguimiento
+        cfg = replace(self.cfg, horas_escalamiento=0, copias_seguimiento=("maru@granasa.example",))
+        reg = Registro(cfg.base_registro)
+        a = reg.crear_lead("X1", "correo", "interes", "t", "2")
+        reg.actualizar_lead(a, "asignado", asesor="Ana")
+        b = reg.crear_lead("X2", "correo", "interes", "t", "2")
+        reg.actualizar_lead(b, "en_gestion", asesor="Ana", nota="llamé")
+        reg.db.execute("UPDATE leads SET actualizado='2026-01-01T00:00:00'")
+        reg.db.commit()
+        reg.cerrar()
+        self.assertEqual(seguimiento.escalar(cfg), [a])  # el que ya tiene acción no se escala
+        self.assertEqual(seguimiento.escalar(cfg), [])   # no se escala dos veces
 
     def test_baja_y_ahora_no(self):
         e = self.enviar_uno()

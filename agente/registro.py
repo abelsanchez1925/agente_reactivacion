@@ -34,7 +34,7 @@ CREATE TABLE IF NOT EXISTS leads (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     cliente_id TEXT, canal TEXT, intencion TEXT, texto TEXT, prioridad TEXT,
     estado TEXT,  -- nuevo | asignado | ganado | perdido
-    asesor TEXT, nota TEXT, creado TEXT, actualizado TEXT
+    asesor TEXT, nota TEXT, creado TEXT, actualizado TEXT, escalado TEXT DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS estado (
     clave TEXT PRIMARY KEY, valor TEXT, fecha TEXT
@@ -55,6 +55,10 @@ class Registro:
         self.db = sqlite3.connect(ruta)
         self.db.row_factory = sqlite3.Row
         self.db.executescript(ESQUEMA)
+        try:  # bases creadas antes de la columna 'escalado'
+            self.db.execute("ALTER TABLE leads ADD COLUMN escalado TEXT DEFAULT ''")
+        except sqlite3.OperationalError:
+            pass
 
     def cerrar(self) -> None:
         self.db.commit()
@@ -166,7 +170,8 @@ class Registro:
     # --- interesados para la coordinadora -----------------------------------
     def crear_lead(self, cliente_id, canal, intencion, texto, prioridad) -> int:
         abierto = self.db.execute(
-            "SELECT id FROM leads WHERE cliente_id=? AND estado IN ('nuevo','asignado')", (cliente_id,)).fetchone()
+            "SELECT id FROM leads WHERE cliente_id=? AND estado IN ('nuevo','asignado','en_gestion')",
+            (cliente_id,)).fetchone()
         if abierto:  # no duplicar: se anota en el lead abierto
             self.db.execute("UPDATE leads SET texto=texto||' | '||?, actualizado=? WHERE id=?",
                             (texto, ahora(), abierto["id"]))
@@ -184,11 +189,25 @@ class Registro:
         return self.db.execute("SELECT * FROM leads ORDER BY id").fetchall()
 
     def actualizar_lead(self, lead_id: int, estado: str, asesor: str = "", nota: str = "") -> None:
-        if estado not in ("nuevo", "asignado", "ganado", "perdido"):
-            raise ValueError("estado debe ser nuevo, asignado, ganado o perdido")
+        if estado not in ("nuevo", "asignado", "en_gestion", "ganado", "perdido"):
+            raise ValueError("estado debe ser nuevo, asignado, en_gestion, ganado o perdido")
         if not self.db.execute("SELECT 1 FROM leads WHERE id=?", (lead_id,)).fetchone():
             raise ValueError(f"No existe el interesado #{lead_id}")
         self.db.execute(
             "UPDATE leads SET estado=?, asesor=COALESCE(NULLIF(?,''), asesor), nota=COALESCE(NULLIF(?,''), nota),"
             " actualizado=? WHERE id=?", (estado, asesor, nota, ahora(), lead_id))
+        self.db.commit()
+
+    def carga_por_asesor(self) -> dict[str, int]:
+        return {r["asesor"]: r["n"] for r in self.db.execute(
+            "SELECT asesor, COUNT(*) n FROM leads WHERE estado IN ('asignado','en_gestion') AND asesor<>''"
+            " GROUP BY asesor")}
+
+    def leads_sin_accion(self, horas: int) -> list[sqlite3.Row]:
+        limite = (datetime.now() - timedelta(hours=horas)).isoformat(timespec="seconds")
+        return self.db.execute("SELECT * FROM leads WHERE estado='asignado' AND escalado='' AND actualizado<?",
+                               (limite,)).fetchall()
+
+    def marcar_escalado(self, lead_id: int) -> None:
+        self.db.execute("UPDATE leads SET escalado=? WHERE id=?", (ahora(), lead_id))
         self.db.commit()

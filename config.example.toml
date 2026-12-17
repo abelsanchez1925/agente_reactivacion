@@ -40,6 +40,15 @@ hora_fin = 18
 umbral_bajas_pct = 2.0    # si las bajas de 7 días lo superan, el bot se pausa solo
 coordinadora_correo = ""  # recibe el aviso de cada interesado (en prueba se desvía a [prueba].correo)
 
+[seguimiento]
+# Cuando un cliente responde con interés, el caso va a su asesor; si no tiene, al asesor con
+# menos casos abiertos. El aviso va al asesor con copia a estas personas.
+copias = []              # p. ej. ["gerente.comercial@granasa.com.ec", "subgerente.comercial@granasa.com.ec"]
+escalar_a = []           # a quién se escala si el asesor no registra acción (por defecto, las copias)
+horas_escalamiento = 48
+# Asesores que pueden recibir clientes sin asesor. Si se deja vacío, se toman de la base.
+# asesores = { "Nombre Asesor" = "correo@granasa.com.ec" }
+
 [entrada]
 imap_host = "imap.gmail.com"   # buzón donde llegan las respuestas por correo
 imap_usuario = ""              # por defecto, el mismo de smtp_usuario

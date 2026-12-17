@@ -31,8 +31,14 @@ def destinatario_final(cfg: Config, canal: str, destinatario_real: str) -> str:
 
 # --- correo ---------------------------------------------------------------
 def armar_correo(cfg: Config, para: str, asunto: str, cuerpo: str, destinatario_real: str,
-                 responder_a: str = "") -> EmailMessage:
+                 responder_a: str = "", copias: tuple[str, ...] = ()) -> EmailMessage:
     m = EmailMessage()
+    if copias:
+        if cfg.en_prueba:
+            # En prueba no sale ninguna copia real: se anota a quién iría.
+            cuerpo = f"[PRUEBA] Copia a: {', '.join(copias)}\n\n{cuerpo}"
+        else:
+            m["Cc"] = ", ".join(copias)
     remitente = cfg.remitente_correo or cfg.smtp_usuario or "agente@ejemplo.invalid"
     m["From"] = formataddr((cfg.remitente_nombre, remitente))
     m["To"] = para

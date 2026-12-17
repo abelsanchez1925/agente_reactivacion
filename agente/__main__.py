@@ -5,7 +5,9 @@
   python -m agente leer-correo                                # cada 15 min: procesa respuestas por correo
   python -m agente webhook --puerto 8080                      # siempre encendido: respuestas de WhatsApp
   python -m agente interesados                                # lo que ve la coordinadora
-  python -m agente asignar --lead 3 --asesor "Nombre"
+  python -m agente escalar                                    # cada hora: casos sin acción en 48 h → Gerencia
+  python -m agente gestionar --lead 3 --nota "Le llamé, pide cotización"   # el asesor registra su acción
+  python -m agente asignar --lead 3 --asesor "Nombre"         # reasignar
   python -m agente cerrar  --lead 3 --resultado ganado
   python -m agente pausar  --motivo "Revisar texto" / reanudar / estado
   python -m agente responder --de compras@x.ec --canal correo --texto "ME INTERESA"   # simular o cargar a mano
@@ -28,7 +30,7 @@ from datetime import date
 
 from datetime import datetime
 
-from . import autonomo, entrada, flujo, respuestas
+from . import autonomo, entrada, flujo, respuestas, seguimiento
 from .config import ConfigError, cargar
 from .registro import TIPOS_RESPUESTA, Registro
 
@@ -75,10 +77,14 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("webhook", help="Servidor que recibe respuestas de WhatsApp")
     p.add_argument("--puerto", type=int, default=8080)
     p = sub.add_parser("interesados", help="Clientes interesados para la coordinadora")
-    p.add_argument("--estado", choices=("nuevo", "asignado", "ganado", "perdido"))
+    p.add_argument("--estado", choices=("nuevo", "asignado", "en_gestion", "ganado", "perdido"))
     p = sub.add_parser("asignar", help="La coordinadora asigna un asesor a un interesado")
     p.add_argument("--lead", type=int, required=True)
     p.add_argument("--asesor", required=True)
+    p = sub.add_parser("gestionar", help="El asesor registra que contactó al cliente")
+    p.add_argument("--lead", type=int, required=True)
+    p.add_argument("--nota", required=True)
+    sub.add_parser("escalar", help="Escala casos sin acción (correr cada hora)")
     p = sub.add_parser("cerrar", help="Registra si hubo venta")
     p.add_argument("--lead", type=int, required=True)
     p.add_argument("--resultado", required=True, choices=("ganado", "perdido"))
@@ -161,6 +167,14 @@ def main(argv: list[str] | None = None) -> int:
                       f"{l['estado']}{(' → ' + l['asesor']) if l['asesor'] else ''} · {l['texto'][:60]!r}")
             if not filas:
                 print("No hay interesados.")
+        elif a.comando == "gestionar":
+            reg = Registro(cfg.base_registro)
+            reg.actualizar_lead(a.lead, "en_gestion", nota=a.nota)
+            reg.cerrar()
+            print(f"Caso #{a.lead} en gestión")
+        elif a.comando == "escalar":
+            ids = seguimiento.escalar(cfg)
+            print(f"Escalados: {', '.join('#' + str(i) for i in ids) or 'ninguno'}")
         elif a.comando in ("asignar", "cerrar"):
             reg = Registro(cfg.base_registro)
             if a.comando == "asignar":

@@ -18,7 +18,7 @@ from __future__ import annotations
 import re
 import unicodedata
 
-from . import envio
+from . import envio, seguimiento
 from .clientes import leer as leer_clientes
 from .config import Config
 from .registro import Registro
@@ -79,13 +79,15 @@ def _contactos_del_cliente(cfg: Config, cliente_id: str) -> list[str]:
 
 
 def notificar_coordinadora(cfg: Config, asunto: str, cuerpo: str, carpeta) -> str:
-    destino = cfg.coordinadora_correo or cfg.destinatario_prueba_correo
+    destino = cfg.coordinadora_correo or (cfg.copias_seguimiento[0] if cfg.copias_seguimiento else "") \
+        or cfg.destinatario_prueba_correo
     if not destino:
         return "sin destinatario"
     para = envio.destinatario_final(cfg, "correo", destino)
-    m = envio.armar_correo(cfg, para, asunto, cuerpo, destino)
+    m = envio.armar_correo(cfg, para, asunto, cuerpo, destino,
+                           copias=tuple(x for x in cfg.copias_seguimiento if x != destino))
     try:
-        return envio.enviar_correo(cfg, m, carpeta, abs(hash(asunto)) % 100000)
+        return envio.enviar_correo(cfg, m, carpeta, 90000 + len(list(carpeta.glob("*"))) if carpeta.exists() else 90000)
     except envio.EnvioError as e:
         return f"error: {e}"
 
@@ -116,13 +118,17 @@ def procesar(cfg: Config, reg: Registro, remitente: str, canal: str, texto: str)
         prioridad = "1-alta" if clave else ("3-revisar" if intencion == "otro" else "2-normal")
         lead = reg.crear_lead(cid, canal, intencion, texto[:500], prioridad)
         res["lead"] = lead
-        etiqueta = {"interes": "le interesa", "humano": "quiere hablar con una persona",
-                    "otro": "respondió algo que el bot no entiende"}[intencion]
-        asunto = f"{'[CUENTA CLAVE] ' if clave else ''}{nombre} {etiqueta}"
-        cuerpo = (f"{nombre} {etiqueta}.\n\nCanal: {canal}\nContacto: {c.contacto_nombre if c else remitente}"
-                  f"{(' · ' + c.cargo) if c else ''}\nSegmento: {c.segmento_valor if c else '-'}\n"
-                  f"Asesor actual: {(c.asesor or 'sin asesor') if c else '-'}\n\nLo que escribió:\n{texto[:500]}\n\n"
-                  f"Asigne un asesor: python -m agente asignar --lead {lead} --asesor \"Nombre\"\n")
-        res["aviso"] = notificar_coordinadora(cfg, asunto, cuerpo, cfg.carpeta_salida / "avisos")
-        res["accion"] = f"Interesado #{lead} para la coordinadora" + (" (prioridad alta)" if clave else "")
+        fila = reg.db.execute("SELECT asesor FROM leads WHERE id=?", (lead,)).fetchone()
+        if fila["asesor"]:  # ya había un caso abierto: se avisa al mismo asesor
+            asesor, correo_asesor, motivo = fila["asesor"], seguimiento.plantel(cfg).get(fila["asesor"], ""), \
+                "ya llevaba este caso"
+        else:
+            asesor, correo_asesor, motivo = seguimiento.elegir_asesor(cfg, reg, c)
+            if asesor:
+                reg.actualizar_lead(lead, "asignado", asesor=asesor)
+        res["asesor"] = asesor
+        res["aviso"] = seguimiento.avisar(cfg, lead, c, remitente, canal, intencion, texto, asesor, correo_asesor,
+                                          motivo, clave)
+        res["accion"] = (f"Caso #{lead} para {asesor or 'asignar'} ({motivo}), con copia a la Gerencia"
+                         + (" · cuenta clave" if clave else ""))
     return res

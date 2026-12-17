@@ -1,32 +1,34 @@
 # Agente de reactivación de clientes dormidos · GRANASA (Diario EXTRA)
 
-El bot hace solo todo el primer acercamiento a los clientes que dejaron de comprar: les escribe por correo, y por WhatsApp a quien dio permiso, y entiende sus respuestas por botones y palabras clave, **sin IA conversacional**. Una sola persona, la coordinadora comercial, lo supervisa: aprueba los textos y las reglas una vez, recibe a los interesados, asigna el asesor que cierra la venta y puede pausarlo todo.
+El bot hace solo todo el primer acercamiento a los clientes que dejaron de comprar: les escribe por correo, y por WhatsApp a quien dio permiso, y entiende sus respuestas por botones y palabras clave, **sin IA conversacional**. Cuando un cliente muestra interés, el bot le pasa el caso a su asesor (o, si no tiene, al asesor con menos casos abiertos) con copia a la Gerencia Comercial. Si el asesor no registra ninguna acción en 48 horas, el caso se escala.
 
 > **Estado:** prototipo con datos 100 % ficticios. **No usar con datos reales** hasta tener el acuerdo de datos, la base legal documentada y la revisión legal (LOPDP Ecuador). El modo producción está bloqueado por código hasta entonces.
 
 ## Quién hace qué
 
-| | El bot (automático) | La coordinadora (humano) |
+| | El bot (automático) | Personas |
 |---|---|---|
-| Una vez | — | Aprueba plantillas y reglas (`aprobar-plantillas`). Si alguien cambia un texto o regla, el bot se detiene hasta que ella vuelva a aprobar |
+| Una vez | — | La Gerencia Comercial aprueba plantillas y reglas (`aprobar-plantillas`). Si alguien cambia un texto o regla, el bot se detiene hasta una nueva aprobación |
 | Cada día hábil | Busca dormidos, aplica reglas y escribe dentro del tope diario y del horario (`correr`) | — |
-| Cuando un cliente responde | Clasifica: interesado, ahora no, hablar con alguien, baja. Pospone, da de baja o crea un interesado y le avisa a ella | Recibe el aviso, asigna asesor (`asignar`) |
-| Después | — | El asesor cierra; ella marca ganado o perdido (`cerrar`) |
-| Siempre | Se pausa solo si las bajas pasan del umbral | Puede pausar y reanudar (`pausar`, `reanudar`), ve el `estado` |
-| Viernes | Arma el reporte contra el grupo de control (`reporte`) | Lo revisa |
+| Cuando un cliente responde | Clasifica: interesado, ahora no, hablar con alguien, baja. Pospone o da de baja solo. Si hay interés, asigna el caso (su asesor, o el de menos carga) y envía el aviso al asesor con copia a la Gerencia | — |
+| Mismo día | — | El asesor contacta al cliente y lo registra (`gestionar`) |
+| A las 48 h sin registro | Escala el caso a la Gerencia (`escalar`, cada hora) | La Gerencia reasigna (`asignar`) |
+| Al cerrar | — | Se marca venta o no (`cerrar`) |
+| Siempre | Se pausa solo si las bajas pasan del umbral | La Gerencia puede pausar y reanudar (`pausar`, `reanudar`), ve el `estado` |
+| Viernes | Arma el reporte contra el grupo de control (`reporte`) | Lo revisan |
 
 ## Respuestas que entiende
 
 | El cliente | Qué hace el bot |
 |---|---|
-| Me interesa / Sí / Cotización | Interesado para la coordinadora, con aviso por correo |
-| Hablar con alguien / Llamar | Igual: interesado |
+| Me interesa / Sí / Cotización | Caso para su asesor (o el de menos carga), aviso por correo con copia a la Gerencia |
+| Hablar con alguien / Llamar | Igual |
 | Ahora no / No me interesa | No le vuelve a escribir en 60 días |
 | No me escriban más / BAJA | Fuera de todos los canales para siempre (toda la empresa) |
 | WHATSAPP + número | Registra el permiso; hay que pasarlo a la base |
-| Cualquier otra cosa | Va a la coordinadora para que la lea una persona |
+| Cualquier otra cosa | Caso para el asesor, marcado "leer": el bot no lo entendió |
 
-Los clientes A (cuentas clave) reciben una plantilla propia firmada por la Gerencia y, si responden, llegan como prioridad alta.
+Los clientes A (cuentas clave) reciben una plantilla propia firmada por la Gerencia y, si responden, el aviso sale marcado `[CUENTA CLAVE]`.
 
 ## Reglas
 
@@ -66,6 +68,7 @@ Para que el bot sea autónomo hacen falta tres procesos en un equipo o servicio 
 |---|---|---|
 | Envío diario | Tarea programada, días hábiles 9:00 | `python -m agente correr` |
 | Lectura del buzón | Cada 15 minutos | `python -m agente leer-correo` |
+| Escalamiento | Cada hora | `python -m agente escalar` |
 | Webhook de WhatsApp | Siempre encendido, con HTTPS público | `python -m agente webhook --puerto 8080` |
 
 El webhook es lo que más infraestructura pide: Meta necesita una dirección HTTPS fija. La alternativa es contratar un proveedor de WhatsApp que ya reciba las respuestas y las reenvíe.
@@ -108,7 +111,7 @@ python -m agente aprobar-plantillas --por "Prueba"
 python -m agente correr --ahora 2026-12-17T10:00
 python -m agente responder --de compras@inmobiliaria-el-oro.example --texto "ME INTERESA"
 python -m agente interesados
-python -m agente asignar --lead 1 --asesor "Asesor Uno"
+python -m agente gestionar --lead 1 --nota "Le llamé"
 python -m agente estado
 ```
 
@@ -118,7 +121,7 @@ Los envíos reales se probaron con el ciclo de cola (v1); el modo autónomo (v2)
 
 | Prueba | Resultado |
 |---|---|
-| Pruebas automáticas (reglas, candados, respuestas, modo autónomo): 27 | Pasan |
+| Pruebas automáticas (reglas, candados, respuestas, modo autónomo, asignación y escalamiento): 29 | Pasan |
 | Corrida sin envío con la base ficticia | 8 mensajes en cola, 17 llamadas para asesores, 19 excluidos, 6 en grupo de control |
 | Correo real por SMTP (Gmail de pruebas) | 2 aprobados enviados al correo de prueba; 6 sin aprobar no salieron |
 | WhatsApp real por la API de Meta (número de prueba, plantilla `hello_world`) | 1 aprobado enviado al celular de prueba |
@@ -136,7 +139,7 @@ Los envíos reales se probaron con el ciclo de cola (v1); el modo autónomo (v2)
 5. Combo u oferta del mes definida por la Gerencia (`agente/plantillas/oferta_del_mes.txt`).
 6. Aprobación de las reglas por la Presidencia.
 7. Un equipo o servicio de GRANASA siempre encendido para el webhook y las tareas programadas, con un responsable en Sistemas.
-8. Coordinadora comercial nombrada, con tiempo para atender a los interesados el mismo día.
+8. Correos de los asesores y de la Gerencia en `[seguimiento]`, y el compromiso de los asesores de atender los casos el mismo día.
 
 
 ## Estructura
@@ -153,6 +156,7 @@ agente/
   autonomo.py    ciclo diario autónomo y sus candados
   respuestas.py  clasificación de respuestas sin IA y acciones
   entrada.py     lectura del buzón (IMAP) y webhook de WhatsApp
+  seguimiento.py asignación del asesor, aviso con copia y escalamiento
   plantillas/    correos general y de cuenta clave, oferta del mes, plantillas de WhatsApp para Meta
 datos/           base ficticia y su generador
 tests/           pruebas automáticas

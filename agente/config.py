@@ -38,6 +38,10 @@ class Config:
     hora_fin: int
     umbral_bajas_pct: float
     coordinadora_correo: str
+    asesores: dict
+    copias_seguimiento: tuple[str, ...]
+    escalar_a: tuple[str, ...]
+    horas_escalamiento: int
     imap_host: str
     imap_usuario: str
     dominios_personales: tuple[str, ...]
@@ -102,8 +106,8 @@ def cargar(ruta: str | Path) -> Config:
         q = Path(valor)
         return q if q.is_absolute() else raiz / q
 
-    g, r, rem, pr, c, w, au, en = (d.get(k, {}) for k in (
-        "general", "reglas", "remitente", "prueba", "correo", "whatsapp", "autonomia", "entrada"))
+    g, r, rem, pr, c, w, au, en, se = (d.get(k, {}) for k in (
+        "general", "reglas", "remitente", "prueba", "correo", "whatsapp", "autonomia", "entrada", "seguimiento"))
     cfg = Config(
         modo=g.get("modo", "prueba"),
         archivo_clientes=p(g.get("archivo_clientes", "datos/clientes_ficticios.csv")),
@@ -124,6 +128,10 @@ def cargar(ruta: str | Path) -> Config:
         hora_fin=int(au.get("hora_fin", 18)),
         umbral_bajas_pct=float(au.get("umbral_bajas_pct", 2.0)),
         coordinadora_correo=au.get("coordinadora_correo", ""),
+        asesores=dict(se.get("asesores", {})),
+        copias_seguimiento=tuple(se.get("copias", [])),
+        escalar_a=tuple(se.get("escalar_a", [])),
+        horas_escalamiento=int(se.get("horas_escalamiento", 48)),
         imap_host=en.get("imap_host", ""),
         imap_usuario=en.get("imap_usuario", ""),
         dominios_personales=tuple(r.get("dominios_personales", ["gmail.com", "hotmail.com", "outlook.com", "yahoo.com", "live.com", "icloud.com"])),
