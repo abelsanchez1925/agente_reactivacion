@@ -6,11 +6,7 @@ $presentacion Hace un tiempo que no trabajamos juntos y quería contarle lo que 
 
 $oferta
 
-Para contestar basta con responder este correo con una de estas palabras:
-- ME INTERESA: un asesor le contacta en el día.
-- AHORA NO: le escribimos más adelante.
-- LLAMAR: prefiere hablar con una persona.
-- WHATSAPP: prefiere recibir novedades por WhatsApp (incluya su número).
+Si le interesa, tiene una pregunta o prefiere que le llamemos, responda este correo con sus palabras y le atendemos en el día. Si en este momento no lo necesita, díganoslo y le escribiremos más adelante. Si prefiere recibir novedades por WhatsApp, indíquenos su número.
 
 Saludos cordiales,
 $asesor

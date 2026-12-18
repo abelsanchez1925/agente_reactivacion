@@ -1,6 +1,8 @@
-"""Lee las respuestas de los clientes y actúa sin IA.
+"""Lee las respuestas de los clientes, escritas con sus palabras (no hay botones).
 
-Botones de WhatsApp y palabras clave del correo se traducen a una intención:
+1. Por regla, antes de todo: si el texto pide la BAJA, se cumple al instante.
+2. Con la conversación encendida, la IA entiende la intención (conversacion.analizar);
+   apagada, se usan las palabras clave de abajo. En ambos casos:
 
 | Intención | Qué hace el bot |
 |---|---|
@@ -25,7 +27,9 @@ from .config import Config
 from .registro import Registro
 
 PALABRAS = [
-    ("baja", ["NO ME ESCRIBAN", "BAJA", "STOP", "DESUSCRIB", "NO ME CONTACTEN", "NO MOLESTEN", "ELIMINEN MI"]),
+    ("baja", ["NO ME ESCRIBAN", "BAJA", "STOP", "DESUSCRIB", "NO ME CONTACTEN", "NO MOLESTEN", "ELIMINEN MI",
+              "NO NOS ESCRIBAN", "NO MANDEN", "NO NOS MANDEN", "NO ENVIEN MAS", "QUITENME", "SAQUENME",
+              "NO DESEO RECIBIR", "NO QUIERO RECIBIR"]),
     ("ahora_no", ["AHORA NO", "NO POR AHORA", "MAS ADELANTE", "NO ME INTERESA", "NO GRACIAS"]),
     ("humano", ["HABLAR CON ALGUIEN", "LLAMAR", "LLAMEN", "LLAMENME", "ASIGNENME", "UNA PERSONA", "ASESOR"]),
     ("interes", ["ME INTERESA", "INTERESADO", "INTERESADA", "COTIZ", "PRECIO"]),
@@ -96,13 +100,20 @@ def notificar_coordinadora(cfg: Config, asunto: str, cuerpo: str, carpeta) -> st
 
 
 def procesar(cfg: Config, reg: Registro, remitente: str, canal: str, texto: str) -> dict:
-    intencion = clasificar(texto)
+    pista = clasificar(texto)
     c = _identificar(reg, cfg, remitente, canal)
     cid = c.cliente_id if c else f"desconocido:{remitente}"
     nombre = c.razon_social if c else remitente
+    analisis = None
+    intencion = pista
+    if pista != "baja" and cfg.conv_modo != "apagado" and c:
+        analisis = conversacion.analizar(cfg, texto, c.razon_social, c.segmento_valor,
+                                         reg.respuestas_bot(c.cliente_id), pista)
+        intencion = analisis["intencion"]
     tipo = {"whatsapp": "optin_whatsapp"}.get(intencion, intencion)
     reg.registrar_respuesta(cid, canal, tipo, texto[:500])
-    res = {"cliente_id": cid, "cliente": nombre, "intencion": intencion, "accion": ""}
+    res = {"cliente_id": cid, "cliente": nombre, "intencion": intencion, "accion": "",
+           "por": analisis["motor"] if analisis else "palabras clave"}
 
     if intencion == "baja":
         # Toda la empresa sale de la campaña, no solo el contacto que respondió.
@@ -116,17 +127,20 @@ def procesar(cfg: Config, reg: Registro, remitente: str, canal: str, texto: str)
         res["accion"] = f"Pospuesto {cfg.dias_posponer} días"
     elif intencion == "whatsapp":
         res["accion"] = "Permiso de WhatsApp registrado: actualizar la base"
-    elif intencion == "otro" and cfg.conv_modo != "apagado" and c:
-        res.update(_texto_libre(cfg, reg, c, remitente, canal, texto))
-    else:
-        res.update(_crear_caso(cfg, reg, c, cid, remitente, canal, intencion, texto))
+    elif intencion == "consulta" and analisis:
+        res.update(_texto_libre(cfg, reg, c, remitente, canal, texto, analisis))
+    else:  # interés, hablar con alguien, tema sensible u otro: lo atiende una persona
+        nota = f"{intencion}: {analisis['motivo']}" if analisis and analisis.get("motivo") else ""
+        res.update(_crear_caso(cfg, reg, c, cid, remitente, canal, intencion, texto, nota_ia=nota))
+        if analisis and intencion in ("sensible", "otro"):
+            reg.guardar_conversacion(cid, canal, remitente, texto, analisis, "derivado", res["lead"])
     return res
 
 
 def _crear_caso(cfg: Config, reg: Registro, c, cid: str, remitente: str, canal: str, intencion: str,
                 texto: str, nota_ia: str = "") -> dict:
     clave = bool(c and c.segmento_valor in cfg.segmentos_cuenta_clave)
-    prioridad = "1-alta" if clave else ("3-revisar" if intencion == "otro" else "2-normal")
+    prioridad = "1-alta" if clave else ("3-revisar" if intencion in ("otro", "sensible") else "2-normal")
     lead = reg.crear_lead(cid, canal, intencion, texto[:500], prioridad)
     fila = reg.db.execute("SELECT asesor FROM leads WHERE id=?", (lead,)).fetchone()
     if fila["asesor"]:  # ya había un caso abierto: se avisa al mismo asesor
@@ -145,8 +159,7 @@ def _crear_caso(cfg: Config, reg: Registro, c, cid: str, remitente: str, canal: 
 
 
 # --- conversación con IA (modo sombra / automático) -------------------------------
-def _texto_libre(cfg: Config, reg: Registro, c, remitente: str, canal: str, texto: str) -> dict:
-    r = conversacion.responder(cfg, texto, c.razon_social, c.segmento_valor, reg.respuestas_bot(c.cliente_id))
+def _texto_libre(cfg: Config, reg: Registro, c, remitente: str, canal: str, texto: str, r: dict) -> dict:
     if r["derivar"]:
         caso = _crear_caso(cfg, reg, c, c.cliente_id, remitente, canal, "otro", texto,
                            nota_ia=f"derivado porque {r['motivo']}")

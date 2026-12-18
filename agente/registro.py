@@ -49,7 +49,7 @@ CREATE TABLE IF NOT EXISTS estado (
 """
 
 TIPOS_RESPUESTA = ("respuesta", "baja", "optin_whatsapp", "cotizacion", "compra",
-                   "interes", "ahora_no", "humano", "otro")
+                   "interes", "ahora_no", "humano", "otro", "sensible", "consulta")
 
 
 def ahora() -> str:

@@ -85,6 +85,17 @@ def mensajes_de_webhook(carga: dict) -> list[tuple[str, str]]:
     return out
 
 
+def detenidos_de_webhook(carga: dict) -> list[str]:
+    """Números que detuvieron el marketing desde WhatsApp ("Ofertas y anuncios"): error 131050."""
+    out = []
+    for entrada in carga.get("entry", []):
+        for cambio in entrada.get("changes", []):
+            for st in cambio.get("value", {}).get("statuses", []):
+                if any(str(e.get("code")) == "131050" for e in st.get("errors", [])):
+                    out.append(st.get("recipient_id", ""))
+    return [n for n in out if n]
+
+
 def firma_valida(cuerpo: bytes, firma: str, secreto: str) -> bool:
     esperado = "sha256=" + hmac.new(secreto.encode(), cuerpo, hashlib.sha256).hexdigest()
     return hmac.compare_digest(esperado, firma or "")
@@ -122,6 +133,9 @@ def servidor_webhook(cfg: Config, puerto: int = 8080) -> None:
                 for numero, texto in mensajes_de_webhook(carga):
                     r = respuestas.procesar(cfg, reg, numero, "whatsapp", texto)
                     print(f"WhatsApp de {numero}: {r['intencion']} → {r['accion']}", flush=True)
+                for numero in detenidos_de_webhook(carga):
+                    reg.agregar_no_contactar(numero, "detuvo el marketing desde WhatsApp (131050)")
+                    print(f"WhatsApp {numero}: detuvo los mensajes de marketing → no contactar", flush=True)
             finally:
                 reg.cerrar()
 

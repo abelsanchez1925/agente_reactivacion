@@ -174,6 +174,8 @@ def enviar(cfg: Config, ciclo: str, aprobado_por: str, aprobados: set[int] | Non
                 conteo[estado] += 1
             except envio.EnvioError as err:
                 reg.actualizar_envio(e["id"], "error", str(err), para, aprobado_por)
+                if "131050" in str(err):  # el cliente detuvo el marketing desde WhatsApp
+                    reg.agregar_no_contactar(e["destinatario_real"], "detuvo el marketing desde WhatsApp (131050)")
                 conteo["error"] += 1
     finally:
         reg.cerrar()

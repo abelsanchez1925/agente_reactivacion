@@ -6,7 +6,7 @@ Le escribo personalmente desde la Gerencia Comercial de $empresa. $razon_social 
 
 $oferta
 
-Si responde este correo con ME INTERESA o LLAMAR, le asigno hoy mismo una persona de mi equipo para atenderle directamente. Si en este momento no lo necesita, responda AHORA NO y le escribiremos más adelante.
+Responda este correo con lo que necesite y hoy mismo le asigno una persona de mi equipo para atenderle directamente. Si en este momento no lo necesita, díganoslo y le escribiremos más adelante.
 
 Saludos cordiales,
 $firma_gerencia

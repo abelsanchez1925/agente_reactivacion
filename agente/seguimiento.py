@@ -42,6 +42,7 @@ def elegir_asesor(cfg: Config, reg: Registro, c: Cliente | None) -> tuple[str, s
 QUE_HACER = {
     "interes": "Llamarle hoy. Confirmar qué le interesa y preparar la cotización.",
     "humano": "Llamarle hoy. Pidió hablar con una persona.",
+    "sensible": "Llamarle hoy. Preguntó por precio, crédito, plazos o tiene un reclamo: eso lo responde una persona.",
     "otro": "Leer lo que escribió y responderle hoy. El bot no lo entendió.",
 }
 

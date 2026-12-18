@@ -17,28 +17,35 @@ El bot hace solo todo el primer acercamiento a los clientes que dejaron de compr
 | Siempre | Se pausa solo si las bajas pasan del umbral | La Gerencia puede pausar y reanudar (`pausar`, `reanudar`), ve el `estado` |
 | Viernes | Arma el reporte contra el grupo de control (`reporte`) | Lo revisan |
 
-## Respuestas que entiende
+## Cómo se leen las respuestas (sin botones)
 
-| El cliente | Qué hace el bot |
+El cliente responde con sus palabras, por correo o WhatsApp. No hay botones.
+
+1. **Baja primero, por regla.** Si el texto pide que no le escriban más (BAJA, "no nos manden", "quítenme", etc.), la empresa entera sale de todos los canales al instante, sin pasar por la IA. Si la IA entiende una baja dicha de otra forma, también se cumple. Ante la duda entre baja y otra cosa, la IA elige baja.
+2. **Temas sensibles, por regla.** Precio, descuento, crédito, plazos, facturas, deudas, reclamos o molestia: caso para el asesor sin pasar por la IA.
+3. **La IA entiende la intención** del resto (con `[conversacion].modo` en `sombra` o `automatico`). Si está apagada o falla, se usan palabras clave y lo que no se entiende va a una persona.
+
+| Intención | Qué hace el bot (sin esperar a nadie: todas son acciones seguras) |
 |---|---|
-| Me interesa / Sí / Cotización | Caso para su asesor (o el de menos carga), aviso por correo con copia a la Gerencia |
-| Hablar con alguien / Llamar | Igual |
-| Ahora no / No me interesa | No le vuelve a escribir en 60 días |
-| No me escriban más / BAJA | Fuera de todos los canales para siempre (toda la empresa) |
-| WHATSAPP + número | Registra el permiso; hay que pasarlo a la base |
-| ASESOR | Caso para el asesor |
-| Cualquier otra cosa (texto libre) | Depende de `[conversacion].modo`: ver abajo |
+| Interés | Caso para su asesor (o el de menos carga), aviso con copia a Maru y Nicol |
+| Quiere hablar con alguien | Igual |
+| Ahora no | No le vuelve a escribir en 60 días |
+| Baja | Fuera de todos los canales para siempre (toda la empresa) |
+| Prefiere WhatsApp | Registra el permiso; hay que pasarlo a la base |
+| Consulta | La IA propone una respuesta: **la coordinadora la envía, corrige o descarta** |
+| Otro / no está claro | Caso para el asesor |
 
-### Texto libre: conversación con IA en modo sombra
+Lo único que espera a una persona es lo que el bot le **diría** al cliente. Los clientes A reciben una plantilla propia firmada por la Gerencia y, si responden, el aviso sale marcado `[CUENTA CLAVE]`. Si un cliente detiene el marketing desde WhatsApp, Meta devuelve el error 131050 y el bot lo pasa a no contactar.
 
-| Modo | Qué pasa con el texto libre |
+### Modos de la conversación
+
+| Modo | Qué pasa |
 |---|---|
-| `apagado` | Caso para el asesor, sin IA |
-| `sombra` (recomendado para el piloto) | La IA prepara una respuesta; la coordinadora la **envía**, la **corrige** o la **descarta** (y pasa a un asesor) |
-| `automatico` | La IA responde sola **solo** en las categorías de `categorias_automaticas`; el resto sigue en sombra |
+| `apagado` | Sin IA: intención por palabras clave; lo demás, al asesor |
+| `sombra` (recomendado para el piloto) | La IA entiende la intención y propone respuestas a las consultas; la coordinadora decide cada respuesta |
+| `automatico` | Las consultas de `categorias_automaticas` se responden solas; el resto sigue en sombra |
 
 La IA solo usa `agente/conocimiento/base_conocimiento.md` (la valida la Gerencia). Límites en código, no en el modelo:
-- Precio, descuento, crédito, plazos, facturas, deudas, reclamos o molestia → **asesor**, sin pasar por la IA.
 - Después de 3 respuestas del bot en 30 días → **asesor**.
 - Al modelo no le llegan correos, teléfonos ni cédulas/RUC del texto.
 - Si la respuesta menciona montos, %, plazos o crédito, se bloquea y va al asesor; lo mismo si la coordinadora intenta enviar una corrección con esos datos.

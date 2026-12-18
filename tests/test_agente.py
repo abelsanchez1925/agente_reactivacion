@@ -421,3 +421,86 @@ class TestConversacion(Base):
         from agente.config import validar
         with self.assertRaises(ConfigError):
             validar(cfg)
+
+
+class TestTextoLibreSinBotones(Base):
+    """El cliente responde con sus palabras; la IA entiende la intención."""
+    cfg_conv = TestConversacion.cfg_conv
+    contacto = TestConversacion.contacto
+
+    def con_ia_falsa(self, intencion, respuesta="", categoria="fuera_de_alcance", falla=False):
+        import json
+        import types
+        from agente import conversacion as cv
+        original = cv._claude
+
+        def falso(cfg, texto, segmento):
+            if falla:
+                raise ConnectionError("sin red")
+            return {"intencion": intencion, "categoria": categoria, "respuesta": respuesta,
+                    "derivar": False, "motivo": ""}
+        cv._claude = falso
+        self.addCleanup(setattr, cv, "_claude", original)
+        return replace(self.cfg_conv(), conv_motor="claude")
+
+    def test_ia_entiende_baja_dicha_con_otras_palabras(self):
+        cfg, c = self.con_ia_falsa("baja"), self.contacto()
+        reg = Registro(cfg.base_registro)
+        r = respuestas.procesar(cfg, reg, c.correo, "correo", "Ya está bien, dejen de molestarnos con esto")
+        self.assertEqual(r["intencion"], "baja")
+        self.assertTrue(reg.esta_en_no_contactar(c.correo))
+        reg.cerrar()
+
+    def test_baja_por_palabra_clave_no_espera_a_la_ia(self):
+        cfg, c = self.con_ia_falsa("interes"), self.contacto()  # aunque la IA se equivoque
+        reg = Registro(cfg.base_registro)
+        r = respuestas.procesar(cfg, reg, c.correo, "correo", "Por favor no nos manden más correos")
+        self.assertEqual(r["intencion"], "baja")
+        self.assertEqual(r["por"], "palabras clave")
+        reg.cerrar()
+
+    def test_ia_entiende_interes_y_pasa_al_asesor(self):
+        cfg, c = self.con_ia_falsa("interes"), self.contacto()
+        reg = Registro(cfg.base_registro)
+        r = respuestas.procesar(cfg, reg, c.correo, "correo", "Para enero quizás hagamos algo, avísenme qué hay")
+        self.assertEqual(r["intencion"], "interes")
+        self.assertIn("lead", r)
+        reg.cerrar()
+
+    def test_ia_entiende_ahora_no(self):
+        cfg, c = self.con_ia_falsa("ahora_no"), self.contacto()
+        reg = Registro(cfg.base_registro)
+        r = respuestas.procesar(cfg, reg, c.correo, "correo", "Este año ya cerramos presupuesto")
+        self.assertIn("Pospuesto", r["accion"])
+        reg.cerrar()
+
+    def test_consulta_queda_en_borrador(self):
+        cfg = self.con_ia_falsa("consulta", "Tenemos publicidad e impresión comercial.", "informacion")
+        c = self.contacto()
+        reg = Registro(cfg.base_registro)
+        r = respuestas.procesar(cfg, reg, c.correo, "correo", "¿Siguen haciendo volantes?")
+        self.assertEqual(reg.conversacion(r["conversacion"])["estado"], "borrador")
+        reg.cerrar()
+
+    def test_tema_sensible_no_llega_a_la_ia(self):
+        cfg, c = self.con_ia_falsa("consulta", "x", "informacion", falla=True), self.contacto()
+        reg = Registro(cfg.base_registro)
+        r = respuestas.procesar(cfg, reg, c.correo, "correo", "Tengo un reclamo por la última factura")
+        self.assertEqual(r["intencion"], "sensible")
+        self.assertIn("lead", r)
+        reg.cerrar()
+
+    def test_si_la_ia_falla_usa_palabras_clave_y_una_persona(self):
+        cfg, c = self.con_ia_falsa("", falla=True), self.contacto()
+        reg = Registro(cfg.base_registro)
+        r = respuestas.procesar(cfg, reg, c.correo, "correo", "Me interesa, llámenme")
+        self.assertIn(r["intencion"], ("interes", "humano"))
+        self.assertIn("lead", r)
+        r2 = respuestas.procesar(cfg, reg, c.correo, "correo", "¿Siguen haciendo volantes?")
+        self.assertIn("lead", r2)  # sin IA y sin palabra clave: lo atiende una persona
+        reg.cerrar()
+
+    def test_webhook_131050_es_baja(self):
+        carga = {"entry": [{"changes": [{"value": {"statuses": [
+            {"recipient_id": "593990000001", "status": "failed", "errors": [{"code": 131050}]}]}}]}]}
+        self.assertEqual(entrada.detenidos_de_webhook(carga), ["593990000001"])

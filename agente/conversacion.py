@@ -1,8 +1,16 @@
 """Conversación con IA, acotada y supervisada.
 
-Interviene solo cuando el cliente escribe texto libre que los botones no cubren.
+El cliente responde con sus palabras (no hay botones). La IA hace dos cosas distintas:
+1. Entiende la intención: interés, hablar con alguien, ahora no, baja, permiso de WhatsApp,
+   consulta u otro. Las acciones que siguen son todas seguras (dejar de escribir, posponer o
+   pasar a un asesor), así que se ejecutan sin esperar a nadie.
+2. Solo si es una consulta, propone una respuesta al cliente. Esa respuesta sí pasa por la
+   coordinadora (modo sombra).
+Antes de la IA, por reglas: la BAJA por palabra clave se cumple siempre, y los temas sensibles
+(precio, crédito, plazos, deudas, reclamos) van al asesor sin llegar a la IA.
+
 Modos (config [conversacion].modo):
-- apagado:    el texto libre va al asesor como siempre (sin IA).
+- apagado:    sin IA: intención por palabras clave; lo que no se entiende va al asesor.
 - sombra:     la IA prepara un borrador; la coordinadora lo envía, lo corrige o lo descarta.
 - automatico: la IA responde sola, pero SOLO en las categorías listadas en
               categorias_automaticas (las que ya probaron en sombra); el resto sigue en sombra.
@@ -24,6 +32,7 @@ import unicodedata
 from .config import Config
 
 CATEGORIAS = ("informacion", "proceso", "saludo", "fuera_de_alcance")
+INTENCIONES = ("interes", "humano", "ahora_no", "baja", "whatsapp", "consulta", "otro")
 FIRMA = "\n\n— Asistente automático de Diario EXTRA. Escriba ASESOR para hablar con una persona."
 
 _TEMAS_ASESOR = [
@@ -95,8 +104,20 @@ def _simulado(cfg: Config, texto: str, empresa: str) -> dict:
 
 
 SISTEMA = """Eres el asistente de mensajes del equipo comercial de Diario EXTRA (Ecuador).
-Respondes a empresas que fueron clientes y contestaron un mensaje de reactivación.
-Escribe en español de Ecuador, con usted, en 1 a 3 frases, sin emojis.
+Lees lo que escriben empresas que fueron clientes y contestaron un mensaje de reactivación.
+
+Primero clasifica la intención del mensaje:
+- interes: quiere saber más, cotizar o volver a comprar.
+- humano: pide que le llame o le escriba una persona.
+- ahora_no: no por ahora, más adelante, no le interesa en este momento.
+- baja: no quiere recibir más mensajes, aunque lo diga con otras palabras o con enojo.
+- whatsapp: prefiere que le escriban por WhatsApp.
+- consulta: hace una pregunta o comentario que se puede contestar con la base de conocimiento.
+- otro: cualquier otra cosa, o no está claro.
+Ante la duda entre baja y otra intención, elige baja. Ante la duda entre las demás, elige otro.
+
+Solo si la intención es consulta, redacta la respuesta en español de Ecuador, con usted,
+en 1 a 3 frases, sin emojis. Para cualquier otra intención deja la respuesta vacía.
 
 Solo puedes usar lo que dice la BASE DE CONOCIMIENTO. Si la respuesta no está ahí, o si el
 cliente pide precios, descuentos, crédito, formas de pago, plazos de entrega, habla de
@@ -112,12 +133,13 @@ BASE DE CONOCIMIENTO:
 ESQUEMA = {
     "type": "object",
     "properties": {
+        "intencion": {"type": "string", "enum": list(INTENCIONES)},
         "categoria": {"type": "string", "enum": list(CATEGORIAS)},
         "respuesta": {"type": "string"},
         "derivar": {"type": "boolean"},
         "motivo": {"type": "string"},
     },
-    "required": ["categoria", "respuesta", "derivar", "motivo"],
+    "required": ["intencion", "categoria", "respuesta", "derivar", "motivo"],
     "additionalProperties": False,
 }
 
@@ -137,34 +159,58 @@ def _claude(cfg: Config, texto: str, segmento: str) -> dict:
                                               f"Mensaje del cliente:\n{texto}"}],
     )
     if resp.stop_reason == "refusal":
-        return {"categoria": "fuera_de_alcance", "derivar": True, "motivo": "el modelo no respondió", "respuesta": ""}
+        return {"intencion": "otro", "categoria": "fuera_de_alcance", "derivar": True,
+                "motivo": "el modelo no respondió", "respuesta": ""}
     bloque = next((b for b in resp.content if b.type == "text"), None)
     datos = json.loads(bloque.text) if bloque else {}
-    if datos.get("categoria") not in CATEGORIAS:
+    if datos.get("categoria") not in CATEGORIAS or datos.get("intencion") not in INTENCIONES:
         raise ValueError("respuesta del modelo sin categoría válida")
     return datos
 
 
-def responder(cfg: Config, texto: str, empresa: str, segmento: str, respuestas_previas: int) -> dict:
-    """Devuelve {categoria, respuesta, derivar, motivo, motor}. Nunca lanza: ante error, deriva."""
+def analizar(cfg: Config, texto: str, empresa: str, segmento: str, respuestas_previas: int,
+             pista: str = "otro") -> dict:
+    """Intención + (si es consulta) respuesta propuesta. Nunca lanza: ante error usa la pista
+    de palabras clave y, si no hay, pasa el caso a una persona.
+
+    Devuelve {intencion, categoria, respuesta, derivar, motivo, motor}.
+    """
     motivo = tema_para_asesor(texto)
     if motivo:
-        return {"categoria": "fuera_de_alcance", "respuesta": "", "derivar": True, "motivo": motivo, "motor": "regla"}
-    if respuestas_previas >= cfg.conv_max_respuestas:
-        return {"categoria": "fuera_de_alcance", "respuesta": "", "derivar": True, "motor": "regla",
-                "motivo": f"el bot ya respondió {respuestas_previas} veces: le toca a una persona"}
+        return {"intencion": "sensible", "categoria": "fuera_de_alcance", "respuesta": "", "derivar": True,
+                "motivo": motivo, "motor": "regla"}
     limpio = anonimizar(texto)
     try:
-        r = _claude(cfg, limpio, segmento) if cfg.conv_motor == "claude" else _simulado(cfg, limpio, empresa)
-    except Exception as e:  # red, credencial, formato: el cliente igual recibe atención humana
-        return {"categoria": "fuera_de_alcance", "respuesta": "", "derivar": True, "motor": cfg.conv_motor,
-                "motivo": f"falló la IA ({type(e).__name__})"}
+        if cfg.conv_motor == "claude":
+            r = _claude(cfg, limpio, segmento)
+        elif pista in ("interes", "humano", "ahora_no", "baja", "whatsapp"):
+            r = {"intencion": pista, "categoria": "fuera_de_alcance", "respuesta": "", "derivar": False, "motivo": ""}
+        else:
+            r = _simulado(cfg, limpio, empresa)
+            r["intencion"] = "otro" if r["derivar"] else "consulta"
+    except Exception as e:  # red, credencial, formato: se sigue con reglas y atención humana
+        return {"intencion": pista, "categoria": "fuera_de_alcance", "respuesta": "", "derivar": True,
+                "motor": "regla", "motivo": f"falló la IA ({type(e).__name__}); se usaron palabras clave"}
     r["motor"] = cfg.conv_motor
+    if r["intencion"] != "consulta":
+        r.update(respuesta="", derivar=r["intencion"] == "otro",
+                 motivo=r.get("motivo") or ("la IA no entendió el mensaje" if r["intencion"] == "otro" else ""))
+        return r
+    if respuestas_previas >= cfg.conv_max_respuestas:
+        r.update(derivar=True, respuesta="", motivo=f"el bot ya respondió {respuestas_previas} veces: le toca a una persona")
+        return r
     if not r.get("derivar"):
         if not r.get("respuesta", "").strip():
             r.update(derivar=True, motivo="respuesta vacía")
         elif (lim := rompe_limite(r["respuesta"])):
             r.update(derivar=True, motivo=f"la respuesta {lim}: bloqueada")
-    if not r.get("derivar"):
+    if r.get("derivar"):
+        r["respuesta"] = ""
+    else:
         r["respuesta"] = r["respuesta"].strip() + FIRMA
     return r
+
+
+def responder(cfg: Config, texto: str, empresa: str, segmento: str, respuestas_previas: int) -> dict:
+    """Compatibilidad: igual que analizar() sin pista de palabras clave."""
+    return analizar(cfg, texto, empresa, segmento, respuestas_previas)
